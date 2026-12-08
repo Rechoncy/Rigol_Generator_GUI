@@ -12,8 +12,10 @@ datas = [(str(root / "src/rigol_control/assets"), "rigol_control/assets"),
          (str(support), "release")]
 hiddenimports = collect_submodules("pyvisa") + collect_submodules("serial.tools")
 hiddenimports += collect_submodules("nidaqmx")
+hiddenimports += ["uvicorn.loops.asyncio", "uvicorn.protocols.http.h11_impl", "uvicorn.lifespan.on",
+                  "anyio._backends._asyncio"]
 datas += collect_data_files("nidaqmx")
-for package in ("PyQt6", "PyVISA", "pyserial", "nidaqmx", "numpy", "rigol-generator-gui"):
+for package in ("PyQt6", "PyVISA", "pyserial", "nidaqmx", "numpy", "mcp", "rigol-generator-gui"):
     datas += copy_metadata(package, recursive=True)
 binaries = []
 if os.environ.get("LAB_RELEASE_VAUNIX_DLL"):

@@ -409,6 +409,8 @@ class VaunixLmsWindow(BaseDeviceWindow):
                 self.auto_readback.finish(ticket, "stale")
                 return
             frequency = f"{roundtrip_number(reading.frequency_hz)} Hz"
+            if self.connection_manager is not None:
+                self.connection_manager.remember_output(self.record, reading, read_at, ticket.revision)
             amplitude = f"{roundtrip_number(reading.power_dbm)} dBm"
             self.output_readback_values["frequency"].setText(frequency)
             self.output_readback_values["amplitude"].setText(amplitude)

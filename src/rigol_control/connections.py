@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from datetime import datetime
 from threading import RLock
 from typing import Any
 
@@ -72,6 +73,7 @@ class DeviceConnectionManager:
         self._closing_all = False
         self._lock = RLock()
         self._output_activity = OutputActivityTracker()
+        self._output_readings: dict[tuple[str, int], tuple] = {}
 
     @staticmethod
     def physical_resource(record: DeviceRecord) -> str:
@@ -389,6 +391,33 @@ class DeviceConnectionManager:
         """
         return self._output_activity.note(self.physical_resource(record))
 
+    def remember_output(self, record, reading, read_at: datetime, revision: int) -> None:
+        """Share an already accepted GUI or MCP readback; never initiate I/O."""
+        key = (record.id, getattr(reading, "channel", 1))
+        with self._lock:
+            old = self._output_readings.get(key)
+            if old is None or read_at >= old[0]:
+                self._output_readings[key] = (read_at, record.resource, revision, reading)
+
+    def cached_outputs(self, record) -> dict:
+        activity = self.output_readback_activity(record)
+        connected = self.is_connected(record)
+        with self._lock:
+            handle = self._vaunix_devices.get(record.id) if record.kind is DeviceKind.VAUNIX_LMS else self._sessions.get(record.id)
+            generation = handle.connection_generation if handle is not None else None
+            result = {}
+            for channel in ((1, 2) if record.kind is DeviceKind.DG4000 else (1,)):
+                item = self._output_readings.get((record.id, channel))
+                if item is None or item[1] != record.resource:
+                    result[str(channel)] = {"state": "unknown"}
+                    continue
+                read_at, _, revision, reading = item
+                stale = (not connected or generation != reading.connection_generation or activity.busy
+                         or revision != activity.revision)
+                result[str(channel)] = {"state": "stale" if stale else "cached",
+                                        "read_at": read_at.isoformat(), "reading": asdict(reading)}
+            return result
+
     def watch_output_task(self, owner: str, records: Iterable[DeviceRecord], controller: Any) -> None:
         """Watch a leased controller before its asynchronous start is queued."""
         outputs = tuple(
@@ -568,6 +597,8 @@ class DeviceConnectionManager:
                 self._vaunix_devices.pop(record.id, None)
                 self._vaunix_resources.pop(record.id, None)
                 self._newport_devices.pop(record.id, None)
+                for channel in (1, 2):
+                    self._output_readings.pop((record.id, channel), None)
 
     def close_all(self) -> None:
         with self._lock:
@@ -580,6 +611,7 @@ class DeviceConnectionManager:
                 if device_id in self._scpi_connected
             ]
             self._scpi_connected.clear()
+            self._output_readings.clear()
             self._ni_connected.clear()
             vaunix_devices = [
                 device

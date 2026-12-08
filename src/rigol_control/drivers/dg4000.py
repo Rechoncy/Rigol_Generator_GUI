@@ -319,7 +319,7 @@ class DG4000Driver:
         """Retry an idempotent setting once after a transient VISA failure."""
         self._write_configuration_many([command])
 
-    def _write_configuration_many(self, commands: list[str]) -> None:
+    def _write_configuration_many(self, commands: list[str], *, recover: bool = True) -> None:
         with self.session.transaction():
             expected_identity = self._identity or self.identity
             self._check_recovered_identity(expected_identity)
@@ -327,7 +327,7 @@ class DG4000Driver:
             def after_recover():
                 self._check_recovered_identity(expected_identity)
                 self.ensure_independent_channels()
-            self.session.write_many(commands, recover=True, after_recover=after_recover)
+            self.session.write_many(commands, recover=recover, after_recover=after_recover)
 
     def _check_recovered_identity(self, expected: str) -> None:
         key = _identity_key(expected)
@@ -400,17 +400,17 @@ class DG4000Driver:
     def error(self) -> str:
         return self.query(":SYST:ERR?")
 
-    def set_output(self, channel: int, enabled: bool) -> None:
+    def set_output(self, channel: int, enabled: bool, *, recover: bool = True) -> None:
         validate_channel(channel)
         if not enabled:
             # Coupling affects frequency/phase/amplitude, not OUTP<n>. Keep an
             # explicit output-off usable even when coupling cannot be read.
             expected = self._identity or self.identity
             self._check_recovered_identity(expected)
-            self.session.write(f":OUTP{channel} OFF", recover=True,
+            self.session.write(f":OUTP{channel} OFF", recover=recover,
                                after_recover=lambda: self._check_recovered_identity(expected))
             return
-        self._write_configuration(f":OUTP{channel} {'ON' if enabled else 'OFF'}")
+        self._write_configuration_many([f":OUTP{channel} ON"], recover=recover)
 
     def output_enabled(self, channel: int) -> bool:
         validate_channel(channel)

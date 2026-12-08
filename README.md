@@ -4,6 +4,8 @@
 
 **Windows 发行包：** [v0.7.31](https://github.com/Rechoncy/Rigol_Generator_GUI/releases/tag/v0.7.31) 提供安装 EXE、便携 ZIP 和独立 EXE，内置 Python/Qt、仪器 Python 接口与 Vaunix x64 SDK DLL。正式文件、源码快照、校验值及验收记录使用同一个标签提交；实际结果见同组 `release-manifest.json` 和[发行说明](release/NOTES-0.7.31.md)。
 
+v0.7.32 新增「Codex 接入」。Codex 可以按设备中心的自定义名称选择仪器，回读配置、设置参数、开关输出或运行扫描。多台同型号仪器支持用设备 ID 定位。启用步骤和调用示例见[MCP 使用指南](docs/MCP_CN.md)。
+
 当前跨设备联动支持 **RIGOL DG4000、Vaunix LMS/BLX 和 SIGLENT SSG**。三类源都可参与同步联动和笛卡尔组合，联合点表可手工编辑并保存。DG 保留双通道五类参数和 Vpp/mVpp；Vaunix、SSG 使用单射频输出的频率和明确的绝对功率 dBm，功率步长为 dB，不能把旧 DG 电压幅度改解释为 dBm。
 
 鼎阳可选择 NI 软件逐点设置，或仪器原生列表与公共外部触发。软件模式保持首触发 P0、有序累计计数和设备完成屏障；原生模式把完整展开点表预装至仪器，NI 与仪器 EXT TRIG 分别接收同一外部信号，仪器自行推进。原生列表为 2–500 行；NI 计数不代表 SSG 真实接收、积压或点位，无法查询的数据标为未知。原生停止必须回读 OFF，失败保留占用；显式重试可重连同一身份后仅确认停止，不恢复旧扫描或重放参数。操作、接线、恢复与实机验证边界见[使用说明第 11 节](docs/USER_MANUAL_CN.md#11-跨设备联动任务中心)。

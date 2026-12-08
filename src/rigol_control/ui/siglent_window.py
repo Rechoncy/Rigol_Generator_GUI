@@ -285,6 +285,7 @@ class SiglentWindow(BaseDeviceWindow):
                     self.auto_readback.finish(ticket, "stale")
                     return
                 self._display_output_readback(reading, read_at)
+                self.connection_manager.remember_output(self.record, reading, read_at, ticket.revision)
                 self.auto_readback.finish(ticket, "success")
             except Exception as exc:
                 self._invalidate_output_readback(f"回读显示失败 · 本次结果已丢弃：{exc}")
@@ -802,7 +803,9 @@ class SiglentWindow(BaseDeviceWindow):
                         # snapshot. Reuse them rather than appending queries.
                         reading = self._snapshot_output_readback(snapshot, generation)
                         ticket = self.auto_readback.capture()
-                        self._display_output_readback(reading, datetime.now().astimezone())
+                        read_at = datetime.now().astimezone()
+                        self._display_output_readback(reading, read_at)
+                        self.connection_manager.remember_output(self.record, reading, read_at, ticket.revision)
                         self.auto_readback.finish(ticket, "success")
                 elif after_write and not validation_error:
                     self.auto_readback.request()

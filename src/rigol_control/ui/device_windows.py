@@ -1307,6 +1307,9 @@ class DG4000Window(BaseDeviceWindow):
                 self._set_output_metrics(None)
                 return
             self._output_readback_snapshot = tuple(readings)
+            if self.connection_manager is not None:
+                for reading in readings:
+                    self.connection_manager.remember_output(self.record, reading, read_at, ticket.revision)
             self._output_readback_ticket = ticket
             if not self._render_output_readback():
                 return

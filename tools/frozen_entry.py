@@ -2179,6 +2179,8 @@ def _bundle_self_test(report_path: Path) -> int:
             raise TimeoutError("Qt background workers did not shut down")
         if dialog_errors:
             raise RuntimeError("\n".join(dialog_errors))
+        from mcp_smoke import run as mcp_smoke
+        report["mcp_loopback_virtual"] = mcp_smoke()
         report["success"] = True
     except BaseException:
         report["error"] = traceback.format_exc()

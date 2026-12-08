@@ -1,6 +1,8 @@
 # Windows 安装版与便携发行版使用及构建说明
 
-本次发行版本：0.7.31；目标平台：Windows 10/11 x64。发行页为 [v0.7.31 GitHub Release](https://github.com/Rechoncy/Rigol_Generator_GUI/releases/tag/v0.7.31)。三类信号源的同步/笛卡尔联动及鼎阳软件/原生两种模式见[本版说明](NOTES-0.7.31.md)，实际验收以标签工作流及同组清单为准。
+v0.7.32 本地构建包含 Codex 本机 MCP 服务。安装后从设备中心进入「Codex 接入」。配置与仪器选择见[接入指南](../docs/MCP_CN.md)。
+
+上一正式发行版为 0.7.31，目标平台为 Windows 10/11 x64。发行页为 [v0.7.31 GitHub Release](https://github.com/Rechoncy/Rigol_Generator_GUI/releases/tag/v0.7.31)。三类信号源的同步/笛卡尔联动及鼎阳软件/原生两种模式见[本版说明](NOTES-0.7.31.md)，实际验收以标签工作流及同组清单为准。
 
 正式文件本地副本使用 `dist/published/v0.7.31/`，保留 v0.7.30 正式/候选及更早交付，不覆盖旧包或用户数据。连接隔离、更新下载与保留数据安装规则继续保留。
 
@@ -10,17 +12,17 @@
 
 | 文件 | 用法 | 适合场景 |
 |---|---|---|
-| `Lab-Control-Center-0.7.31-windows-x64-setup.exe` | 运行安装向导，之后从开始菜单启动 | 日常使用，后续下载后自动安装并保留用户数据 |
-| `Lab-Control-Center-0.7.31-windows-x64-portable.zip` | 完整解压后运行目录内的 `Lab Control Center.exe` | 便携使用、实验室迁移、与文档一起保存 |
-| `Lab-Control-Center-0.7.31-windows-x64.exe` | 放在可写目录，直接双击 | 只希望分发一个程序文件 |
+| `Lab-Control-Center-0.7.32-windows-x64-setup.exe` | 运行安装向导，之后从开始菜单启动 | 日常使用，后续下载后自动安装并保留用户数据 |
+| `Lab-Control-Center-0.7.32-windows-x64-portable.zip` | 完整解压后运行目录内的 `Lab Control Center.exe` | 便携使用、实验室迁移、与文档一起保存 |
+| `Lab-Control-Center-0.7.32-windows-x64.exe` | 放在可写目录，直接双击 | 只希望分发一个程序文件 |
 | `SHA256SUMS.txt` | 对照下载文件的 SHA-256 | 核对下载是否完整 |
 | `release-manifest.json` | 查看版本、构建、依赖与验证信息 | 维护、问题报告和版本追踪 |
-| `Lab-Control-Center-0.7.31-windows-x64-source.zip` | 本次构建使用的源码与文档快照 | 维护、依赖许可要求及问题复现 |
+| `Lab-Control-Center-0.7.32-windows-x64-source.zip` | 本次构建使用的源码与文档快照 | 维护、依赖许可要求及问题复现 |
 | `RELEASE-NOTES.md` | 查看本版改动和验证范围 | 升级前阅读 |
 
 项目地址：[Rigol_Generator_GUI](https://github.com/Rechoncy/Rigol_Generator_GUI)。正式发行文件从 [v0.7.31 GitHub Release](https://github.com/Rechoncy/Rigol_Generator_GUI/releases/tag/v0.7.31) 下载，由版本标签对应的提交重新构建。发布附件本地副本位于 `dist/published/v0.7.31/`，自行构建输出目录为 `dist/release/`；仓库中的 `release/` 保存说明与版本记录。产物生成、实际携带内容及运行验收以同组附件 `release-manifest.json` 为准，完整性可用 `SHA256SUMS.txt` 核对。
 
-上表文件名和下文运行示例使用 0.7.31。每个格式都携带同组源码快照；冻结自检、隔离安装及更新元数据核对见本次正式证据 `dist/verification/0.7.31-release/` 与同组 `release-manifest.json`。开发阶段日志保存在 `dist/verification/0.7.31/`。数据位置和迁移见[安装版操作](../docs/USER_MANUAL_CN.md#45-安装版-exe-与保留数据升级)。
+上表和运行示例使用本地构建 v0.7.32，验收结果记录在同组 `release-manifest.json`。数据位置和迁移见[安装版操作](../docs/USER_MANUAL_CN.md#45-安装版-exe-与保留数据升级)。
 
 仓库根目录原有的小型 `Lab Control Center.exe` 是源码启动器，仍需外部 Python/PyQt6；它与上述编译产物不同。使用免 Python 版本时，应下载发行附件或按第 7 节构建。
 
@@ -46,7 +48,7 @@
 
 ### 2.1 安装程序 EXE
 
-运行 `Lab-Control-Center-0.7.31-windows-x64-setup.exe`，按向导安装。默认程序目录为 `%LOCALAPPDATA%\Programs\LabControlCenter`，仅针对当前用户；用户数据独立保存在 `%LOCALAPPDATA%\RigolGeneratorControl\data`，向导可选择已有独立数据目录。保留程序与数据目录分离，目标电脑无需外部 Python。安装后通过开始菜单启动，卸载项只移除软件，保留独立数据和备份。
+运行 `Lab-Control-Center-0.7.32-windows-x64-setup.exe`，按向导安装。默认程序目录为 `%LOCALAPPDATA%\Programs\LabControlCenter`，仅针对当前用户；用户数据独立保存在 `%LOCALAPPDATA%\RigolGeneratorControl\data`，向导可选择已有独立数据目录。保留程序与数据目录分离，目标电脑无需外部 Python。安装后通过开始菜单启动，卸载项只移除软件，保留独立数据和备份。
 
 0.7.20 没有联网更新入口；0.7.21 仅检查和提示更新；0.7.22 可自动下载便携 ZIP/独立 EXE，但不能自动把便携版转为安装版。首次迁移请手动运行 Setup，并选择旧版实际数据目录；不要把下载到 `updates/` 当成已经安装。已经安装的 0.7.23 及后续安装版可下载并自动安装更高的正式版本。
 
@@ -57,7 +59,7 @@
 目录包主要结构：
 
 ```text
-Lab-Control-Center-0.7.31-windows-x64-portable/
+Lab-Control-Center-0.7.32-windows-x64-portable/
 ├─ Lab Control Center.exe
 ├─ _internal/              内置 Python、Qt、Python 依赖与资源，须完整保留
 ├─ docs/                   操作和开发说明
@@ -90,7 +92,7 @@ Lab-Control-Center-0.7.31-windows-x64-portable/
 单文件版本同样支持：
 
 ```powershell
-& ".\Lab-Control-Center-0.7.31-windows-x64.exe" --data-dir "D:\LabData\ControlCenter"
+& ".\Lab-Control-Center-0.7.32-windows-x64.exe" --data-dir "D:\LabData\ControlCenter"
 ```
 
 也可为当前 PowerShell 会话设置环境变量后启动：
@@ -190,9 +192,9 @@ Get-Content ".\bundle-report.json"
 校验示例：
 
 ```powershell
-Get-FileHash ".\Lab-Control-Center-0.7.31-windows-x64-setup.exe" -Algorithm SHA256
-Get-FileHash ".\Lab-Control-Center-0.7.31-windows-x64-portable.zip" -Algorithm SHA256
-Get-FileHash ".\Lab-Control-Center-0.7.31-windows-x64.exe" -Algorithm SHA256
+Get-FileHash ".\Lab-Control-Center-0.7.32-windows-x64-setup.exe" -Algorithm SHA256
+Get-FileHash ".\Lab-Control-Center-0.7.32-windows-x64-portable.zip" -Algorithm SHA256
+Get-FileHash ".\Lab-Control-Center-0.7.32-windows-x64.exe" -Algorithm SHA256
 ```
 
 ## 7. 开发者构建
@@ -220,10 +222,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build_release.ps1 -V
 
 ```text
 dist/release/
-├─ Lab-Control-Center-0.7.31-windows-x64-setup.exe
-├─ Lab-Control-Center-0.7.31-windows-x64-portable.zip
-├─ Lab-Control-Center-0.7.31-windows-x64.exe
-├─ Lab-Control-Center-0.7.31-windows-x64-source.zip
+├─ Lab-Control-Center-0.7.32-windows-x64-setup.exe
+├─ Lab-Control-Center-0.7.32-windows-x64-portable.zip
+├─ Lab-Control-Center-0.7.32-windows-x64.exe
+├─ Lab-Control-Center-0.7.32-windows-x64-source.zip
 ├─ RELEASE-NOTES.md
 ├─ SHA256SUMS.txt
 └─ release-manifest.json

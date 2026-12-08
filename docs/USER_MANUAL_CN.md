@@ -1,7 +1,6 @@
 # DG4000 + SIGLENT SSG + Vaunix + Newport + NI 多设备联动控制软件使用说明
 
-版本：0.7.31（[本次正式发行](https://github.com/Rechoncy/Rigol_Generator_GUI/releases/tag/v0.7.31)，实际构建与发布状态以新标签工作流及同组正式清单为准）。
-更新日期：2026-11-09（三类信号源同步/笛卡尔联动及鼎阳两种参与方式，见[本版记录](../release/NOTES-0.7.31.md)）
+版本 0.7.32，更新于 2026-12-08。设备中心新增「Codex 接入」，可用自定义设备名回读、下发参数、开关输出及启动和停止扫描。接入步骤与同型号仪器示例见[使用指南](MCP_CN.md)。
 适用范围：RIGOL DG4000 系列、鼎阳 SIGLENT SSG、Vaunix Lab Brick LMS/BLX、Newport、带模拟输入/边沿计数能力的 NI DAQ、内置虚拟实验室
 
 本软件用于统一管理多台 DG4000、鼎阳 SSG、Vaunix LMS/BLX、Newport、NI DAQ 和通用 SCPI 仪器。NI 设备可以独立检测外部触发、累计计数和采集模拟电压，但不使用 AO 电压控制发生器。每次检测到新的累计触发后，软件通过 VISA/SCPI 向 DG4000 / SSG 软件模式下发下一组参数，或通过 Vaunix USB DLL 设置 LMS/BLX；模拟输入数据在采集过程中逐块写入 CSV/TXT 文本，实时曲线只用于监视。

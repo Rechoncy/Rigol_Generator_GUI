@@ -64,6 +64,8 @@ class DeviceCenterWindow(QMainWindow):
         self._last_columns = 0
         self._transfer_task = None
         self._configuration_recovery_failed = False
+        self.mcp_panel = None
+        self._mcp_closing = False
 
         self.setWindowTitle(f"实验室设备中心 · v{__version__}")
         self.resize(1240, 790)
@@ -113,6 +115,9 @@ class DeviceCenterWindow(QMainWindow):
         config_hint.setObjectName("Muted")
         config_actions.addWidget(config_hint)
         config_actions.addStretch()
+        self.mcp_button = QPushButton("Codex 接入")
+        self.mcp_button.clicked.connect(self.open_mcp)
+        config_actions.addWidget(self.mcp_button)
         self.export_config_button = QPushButton("导出配置")
         self.import_config_button = QPushButton("导入配置")
         self.export_config_button.setToolTip("导出设备、连接地址、全部设备参数及已保存任务；不包含采集数据")
@@ -631,7 +636,27 @@ class DeviceCenterWindow(QMainWindow):
             if callable(update_ni_devices):
                 update_ni_devices(records)
 
+    def open_mcp(self):
+        if self.mcp_panel is None:
+            try:
+                from .mcp_panel import McpPanel
+                self.mcp_panel = McpPanel(self)
+            except ImportError as exc:
+                QMessageBox.warning(self, "Codex 接入不可用",
+                                    f"缺少 MCP 依赖：{exc}\n源码用户请在项目目录执行 "
+                                    'python -m pip install -e ".[instrument]"')
+                return
+        self.mcp_panel.show()
+        self.mcp_panel.raise_()
+        self.mcp_panel.activateWindow()
+
     def closeEvent(self, event: QCloseEvent) -> None:
+        if self.mcp_panel is not None and any(
+            owner.startswith(("mcp-output:", "mcp-scan-")) for owner in self.connection_manager.active_leases().values()
+        ):
+            self.statusBar().showMessage("Codex 正在使用设备。请在“Codex 接入”停止扫描或等待下发完成。", 10000)
+            event.ignore()
+            return
         if not self.installation_controller.cancel_unconfirmed_handoff():
             self.statusBar().showMessage("升级撤回尚未确认，请处理磁盘错误后再尝试关闭。", 15000)
             event.ignore()
@@ -663,6 +688,10 @@ class DeviceCenterWindow(QMainWindow):
             self.statusBar().showMessage(str(exc), 15000)
             event.ignore()
             return
+        self._mcp_closing = True
+        if self.mcp_panel is not None:
+            self.mcp_panel.listener.stop()
+            self.mcp_panel.timer.stop()
         self.update_panel.stop()
         self.installation_controller.on_window_closed()
         super().closeEvent(event)
