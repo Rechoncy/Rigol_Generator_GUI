@@ -68,7 +68,9 @@ internal static class LabControlLauncher
     private static string FindPython()
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string candidate in Candidates())
+        string configured = Environment.GetEnvironmentVariable("LAB_CONTROL_PYTHON");
+        string qtOnly = null;
+        foreach (string candidate in Candidates(configured))
         {
             if (string.IsNullOrWhiteSpace(candidate)) continue;
             string path = Environment.ExpandEnvironmentVariables(candidate.Trim().Trim('"'));
@@ -78,20 +80,28 @@ internal static class LabControlLauncher
             string output;
             string probe = "import sys,struct; assert sys.version_info >= (3,10), 'Python 3.10+ required'; " +
                            "assert struct.calcsize('P') == 8, '64-bit Python required'; " +
-                           "from PyQt6 import QtCore,QtGui,QtWidgets; print(sys.executable)";
-            if (RunProbe(path, "-c " + Quote(probe), out output)) return output.Trim();
+                           "from PyQt6 import QtCore,QtGui,QtWidgets; print(sys.executable, flush=True); " +
+                           "sys.path.insert(0, 'src'); from rigol_control.ui.mcp_panel import McpPanel";
+            if (RunProbe(path, "-c " + Quote(probe), out output, 15000)) return output.Trim();
+            // Only a Python that loaded Qt printed its executable before the MCP import.
+            string manualPython = output.Trim();
+            if (!File.Exists(manualPython)) continue;
+            if (candidate == configured) return manualPython;
+            if (qtOnly == null) qtOnly = manualPython;
         }
+        if (qtOnly != null) return qtOnly;
         throw new Exception("未找到可用的 64 位 Python 3.10+ 和 PyQt6。\n" +
-            "请在这台电脑的 Python 环境中执行：\npython -m pip install PyQt6 pyserial PyVISA nidaqmx\n\n" +
+            "请在项目目录使用目标 Python 执行：\npython -m pip install -e \".[instrument]\"\n\n" +
             "已有独立环境时，可将 LAB_CONTROL_PYTHON 环境变量设为该环境 python.exe 的完整路径。\n" +
             "NI-DAQmx / VISA 等厂商驱动仍需在这台电脑上安装。");
     }
 
-    private static IEnumerable<string> Candidates()
+    private static IEnumerable<string> Candidates(string configured)
     {
-        yield return Environment.GetEnvironmentVariable("LAB_CONTROL_PYTHON");
+        yield return configured;
         foreach (string local in new[] { @"runtime\python.exe", @"python\python.exe",
-                                        @".venv\Scripts\python.exe", @"venv\Scripts\python.exe" })
+                                        @".venv\Scripts\python.exe", @"venv\Scripts\python.exe",
+                                        @"build\release-venv\Scripts\python.exe" })
             yield return Path.Combine(Root, local);
         foreach (string dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
             if (!string.IsNullOrWhiteSpace(dir)) yield return Path.Combine(dir.Trim().Trim('"'), "python.exe");
@@ -162,7 +172,7 @@ internal static class LabControlLauncher
         catch (UnauthorizedAccessException) { return new string[0]; }
     }
 
-    private static bool RunProbe(string exe, string arguments, out string output)
+    private static bool RunProbe(string exe, string arguments, out string output, int timeoutMs = 5000)
     {
         output = "";
         try
@@ -175,7 +185,7 @@ internal static class LabControlLauncher
             {
                 var stdout = process.StandardOutput.ReadToEndAsync();
                 var stderr = process.StandardError.ReadToEndAsync();
-                if (!process.WaitForExit(5000))
+                if (!process.WaitForExit(timeoutMs))
                 {
                     process.Kill();
                     Log.AppendLine("Probe timed out: " + exe);

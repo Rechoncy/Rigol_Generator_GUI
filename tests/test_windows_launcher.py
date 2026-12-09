@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import venv
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -19,8 +20,13 @@ class WindowsLauncherTests(unittest.TestCase):
         self.base = Path(self.tmp.name)
         self.project = self.base / "original"
         (self.project / "tools").mkdir(parents=True)
-        (self.project / "src/rigol_control").mkdir(parents=True)
-        (self.project / "src/rigol_control/app.py").write_text("", encoding="utf-8")
+        package = self.project / "src/rigol_control"
+        (package / "ui").mkdir(parents=True)
+        (package / "__init__.py").touch()
+        (package / "app.py").touch()
+        (package / "ui/mcp_panel.py").write_text(
+            "from mcp.server.fastmcp import FastMCP as McpPanel\n", encoding="utf-8",
+        )
         shutil.copy2(ROOT / "Lab Control Center.exe", self.project)
         for name in ("create_shortcut.ps1", "windows_shortcut.cs"):
             shutil.copy2(ROOT / "tools" / name, self.project / "tools")
@@ -39,6 +45,37 @@ class WindowsLauncherTests(unittest.TestCase):
             [str(self.project / "Lab Control Center.exe"), "--launcher-no-dialog", *args],
             cwd=self.base, env=self.env, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW,
         )
+
+    def qt_only_python(self):
+        qt_only = self.project / ".venv"
+        venv.EnvBuilder(with_pip=False).create(qt_only)
+        qt = qt_only / "Lib/site-packages/PyQt6"
+        qt.mkdir()
+        (qt / "__init__.py").write_text("QtCore = QtGui = QtWidgets = None\n", encoding="utf-8")
+        return qt_only / "Scripts/python.exe"
+
+    def test_qt_only_project_python_does_not_hide_mcp_runtime_on_path(self):
+        self.qt_only_python()
+        self.env.pop("LAB_CONTROL_PYTHON", None)
+        self.env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + self.env["PATH"]
+        (self.project / "tools/launch_app.py").write_text(
+            "import sys\nfrom pathlib import Path\nfrom mcp.server.fastmcp import FastMCP\n"
+            "Path('selected.txt').write_text(sys.executable, encoding='utf-8')\n", encoding="utf-8",
+        )
+        result = self.launch()
+        self.assertEqual(result.returncode, 0, "The first Qt-only environment cannot open Codex access")
+        selected = Path((self.project / "selected.txt").read_text(encoding="utf-8"))
+        self.assertTrue(selected.samefile(sys.executable))
+
+    def test_explicit_manual_environment_is_preserved_when_mcp_is_missing(self):
+        pinned = self.qt_only_python()
+        self.env["LAB_CONTROL_PYTHON"] = str(pinned)
+        (self.project / "tools/launch_app.py").write_text(
+            "import sys\nfrom pathlib import Path\n"
+            "Path('selected.txt').write_text(sys.executable, encoding='utf-8')\n", encoding="utf-8",
+        )
+        self.assertEqual(self.launch().returncode, 0)
+        self.assertTrue(Path((self.project / "selected.txt").read_text(encoding="utf-8")).samefile(pinned))
 
     def test_relocated_launcher_selects_python_and_preserves_arguments(self):
         (self.project / "tools/launch_app.py").write_text(

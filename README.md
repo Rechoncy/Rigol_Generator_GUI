@@ -2,7 +2,7 @@
 
 这是一个面向 RIGOL DG4000、鼎阳 SIGLENT SSG、Vaunix Lab Brick LMS/BLX 信号源、Newport SMC100CC / PR50CC 旋转台与 NI DAQ 的多设备桌面控制程序。首页用于保存和管理多台设备；点击设备卡片后，会打开独立的设备设置窗口，多台设备窗口可同时存在。
 
-**Windows 发行包：** [v0.7.31](https://github.com/Rechoncy/Rigol_Generator_GUI/releases/tag/v0.7.31) 提供安装 EXE、便携 ZIP 和独立 EXE，内置 Python/Qt、仪器 Python 接口与 Vaunix x64 SDK DLL。正式文件、源码快照、校验值及验收记录使用同一个标签提交；实际结果见同组 `release-manifest.json` 和[发行说明](release/NOTES-0.7.31.md)。
+**Windows 发行包**提供安装 EXE、便携 ZIP 和独立 EXE。三者均内置 Python、Qt、MCP、仪器 Python 接口与 Vaunix x64 SDK DLL。[下载 v0.7.32](https://github.com/Rechoncy/Rigol_Generator_GUI/releases/tag/v0.7.32) · [发行说明](release/NOTES-0.7.32.md)
 
 v0.7.32 新增「Codex 接入」。Codex 可以按设备中心的自定义名称选择仪器，回读配置、设置参数、开关输出或运行扫描。多台同型号仪器支持用设备 ID 定位。启用步骤和调用示例见[MCP 使用指南](docs/MCP_CN.md)。
 
@@ -10,7 +10,7 @@ v0.7.32 新增「Codex 接入」。Codex 可以按设备中心的自定义名称
 
 鼎阳可选择 NI 软件逐点设置，或仪器原生列表与公共外部触发。软件模式保持首触发 P0、有序累计计数和设备完成屏障；原生模式把完整展开点表预装至仪器，NI 与仪器 EXT TRIG 分别接收同一外部信号，仪器自行推进。原生列表为 2–500 行；NI 计数不代表 SSG 真实接收、积压或点位，无法查询的数据标为未知。原生停止必须回读 OFF，失败保留占用；显式重试可重连同一身份后仅确认停止，不恢复旧扫描或重放参数。操作、接线、恢复与实机验证边界见[使用说明第 11 节](docs/USER_MANUAL_CN.md#11-跨设备联动任务中心)。
 
-正式附件本地副本保存在 `dist/published/v0.7.31/`，旧版本和用户数据保留。安装版沿用自动检测、下载、校验及空闲退出后保留数据升级流程。0.7.30 的多仪器 VISA 管理器隔离修复继续保留，历史见[原版记录](release/NOTES-0.7.30.md)。
+正式附件本地副本保存在 `dist/published/v0.7.32/`。安装版沿用自动检测、下载、校验及空闲退出后保留数据升级流程。0.7.30 的多仪器 VISA 管理器隔离修复见[原版记录](release/NOTES-0.7.30.md)。
 
 软件图标以波形、采样点和旋转箭头表示信号源、采集与循环扫描。仓库根目录原有的 `Lab Control Center.exe` 是供源码运行的小型启动器，依赖目标电脑的 64 位 Python 3.10+ / PyQt6；它不是上述发行附件。开发者可继续使用它或 `run_app.cmd`。
 
@@ -88,16 +88,16 @@ v0.7.32 新增「Codex 接入」。Codex 可以按设备中心的自定义名称
 
 ### 使用便携发行版
 
-从 [v0.7.30 GitHub Release](https://github.com/Rechoncy/Rigol_Generator_GUI/releases/tag/v0.7.30) 下载便携文件和校验清单。正式发行由版本标签对应的提交构建，生成与验收状态以同组附件 `release-manifest.json` 为准。本地保存的正式发行附件目录为 `dist/published/v0.7.30/`；自行构建的输出目录为 `dist/release/`。本版文件为：
+从 GitHub 下载便携文件和校验清单。构建与验收记录见同组附件 `release-manifest.json`。[v0.7.32 下载页](https://github.com/Rechoncy/Rigol_Generator_GUI/releases/tag/v0.7.32)
 
-- `Lab-Control-Center-0.7.30-windows-x64-portable.zip`：完整解压后运行 `Lab Control Center.exe`，保留 `_internal/`。
-- `Lab-Control-Center-0.7.30-windows-x64.exe`：单文件启动，内置运行时临时解压，持久化配置保存在 EXE 旁 `data/`。
+- 完整解压 `Lab-Control-Center-0.7.32-windows-x64-portable.zip` 后运行其中的 `Lab Control Center.exe`，保留 `_internal/`。
+- 双击单文件 `Lab-Control-Center-0.7.32-windows-x64.exe` 可直接启动，持久化配置默认保存在 EXE 旁的 `data/`。
 
 两种格式默认使用 EXE 旁的 `data/`；`--data-dir` 和 `RIGOL_GUI_DATA_DIR` 可以覆盖。迁移时复制程序与 `data/`，用户另选位置的采集文件需一并迁移。旧源码版 AppData 配置不会自动迁移，可用首页“导出配置 / 导入配置”。详见[便携迁移与升级](release/README.md#3-保存迁移与升级)。
 
 ### 从源码运行
 
-Windows 迁移源码到其他电脑时，复制整个项目文件夹后双击根目录旧启动器 `Lab Control Center.exe` 或新版快捷方式。启动器依次检查 `LAB_CONTROL_PYTHON`、项目内 runtime/python/.venv/venv 环境、PATH、Python Launcher、注册表及常见 Conda 环境。可用环境必须安装 PyQt6；仪器控制所需 Python 包及 NI-DAQmx/VISA 驱动仍需在目标电脑安装。使用不常见位置的 Python 时，可在该电脑设置 `LAB_CONTROL_PYTHON` 为 `python.exe` 完整路径，无需修改快捷方式。
+Windows 迁移源码时，复制项目文件夹后双击根目录的 `Lab Control Center.exe`，或运行 `run_app.cmd`。启动器优先使用能打开「Codex 接入」的 64 位 Python。它会检查项目内的虚拟环境（包括本项目已建立的 `build/release-venv`）、PATH、Python Launcher、注册表及常见 Conda 环境。只有 Qt 可用时仍可打开设备中心进行手动操作。若设置了 `LAB_CONTROL_PYTHON` 且该解释器能加载 Qt，启动器沿用显式选择。实机使用的 NI-DAQmx/VISA 系统驱动须安装在目标电脑。
 
 启动失败会显示错误说明，并保存日志至 `%LOCALAPPDATA%\RigolGeneratorControl\logs\launcher-*.log`。`run_app.cmd` 也使用相同的环境发现与日志流程。启动器源码为 `tools/windows_launcher.cs`，Windows 上运行 `tools/build_windows_launcher.ps1` 可用系统 .NET Framework 编译器重建 EXE，不需要额外安装编译工具。
 

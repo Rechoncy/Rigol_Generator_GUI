@@ -2,6 +2,10 @@
 
 ## 连接设备中心
 
+Windows 安装包、便携 ZIP 和独立 EXE 都内置 Python 和 MCP。使用便携包时，完整解压并双击解压目录内的 `Lab Control Center.exe`。
+
+仓库根目录的同名 EXE 用本机 Python 运行源码。若出现 `No module named 'mcp'`，可从正式发行包启动。需要运行源码时，在最新的 `%LOCALAPPDATA%\RigolGeneratorControl\logs\launcher-*.log` 中查看 `Selected Python`，在项目目录用该解释器执行 `-m pip install -e ".[instrument]"` 后重新打开设备中心。
+
 1. 在设备中心连接要使用的仪器，点击「Codex 接入」和「启动本机服务」。每次启动服务时进入只读模式。
 2. 点击「复制 Codex 接入命令」，在新开的终端执行一次。完全退出并重新打开 Codex，让它读取 Windows 当前用户的令牌。
 3. 在 Codex 中说「列出所有 DG4162，显示名称、序列号和 USB 地址」。需要下发或布防时，在设备中心勾选「允许 Codex 下发参数、切换输出和启动／停止扫描」。
