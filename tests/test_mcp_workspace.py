@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 from rigol_control.app import create_application
 from rigol_control.connections import DeviceConnectionManager
 from rigol_control.drivers.newport_smc100 import VIRTUAL_SMC100_RESOURCE
+from rigol_control.drivers.scpi import scpi_message_io
 from rigol_control.drivers.siglent_ssg import VIRTUAL_SSG_RESOURCE
 from rigol_control.drivers.vaunix_lms import VIRTUAL_VAUNIX_RESOURCE
 from rigol_control.mcp_control import AccessMode
@@ -151,7 +152,9 @@ class WorkspaceTests(unittest.TestCase):
         self.apply(t, "ai_save_csv", value=str(out))
         self.wait(lambda: out.is_file() and not window._call_tasks)
         self.assertIn("sample_index", out.read_text(encoding="utf-8-sig"))
-        self.assertTrue(Path(result["stream_path"]).is_relative_to(self.data))
+        stream = Path(result["stream_path"])
+        self.assertTrue(stream.is_file())
+        self.assertTrue(stream.parent.samefile(self.data / "acquisitions"))
         error = self.done(self.ws.operate(t, self.field(t, "ai_save_csv")["ref"], "click",
                                          str(out), self.key(), str(out)), expected="failed")
         self.assertIn("已存在", error)
@@ -263,6 +266,12 @@ class WorkspaceTests(unittest.TestCase):
         target = self.targets["scpi"]
         result = self.done(self.ws.console(target, "*IDN?", self.key()))
         self.wait(lambda: "RIGOL" in self.ws.read_detail(target, result["log_ref"], 0, 1000)["text"].upper())
+        generic = self.home.open_windows[target.device[3:]]
+        command = ":SOUR1:VOLT? MAX"
+        with patch.object(generic.session, "query", wraps=generic.session.query) as query:
+            self.done(self.ws.console(target, command, self.key()))
+            self.wait(lambda: command in self.ws.read_detail(target, result["log_ref"], 0, 2000)["text"])
+            query.assert_any_call(command)
         self.done(self.ws.center(target, "disconnect", None, False, self.key()))
         self.wait(lambda: not self.control.capabilities(target.device)["connected"] and not self.home.connection_tasks)
         self.done(self.ws.open_close(target, "close", self.key()))
@@ -281,6 +290,14 @@ class WorkspaceTests(unittest.TestCase):
         self.done(self.ws.center(home, "import_configuration", archive, False, self.key()))
         self.wait(lambda: self.home._transfer_task is None)
         self.assertEqual(self.control.capabilities(target.device)["name"], "scpi")
+
+    def test_raw_console_classifies_query_headers_not_arguments(self):
+        for message, expected in (
+                (":VOLT? MAX", (True, False)), (":SET 1;:READ? (@1)", (True, True)),
+                (":READ?;:SET 2", (True, True)), (':TEXT "a"";:READ?;b"', (False, True)),
+                (":DATA #17;:READ?;:FREQ? MIN", (True, True)), (":DATA #0;*IDN?", (False, True))):
+            with self.subTest(message=message):
+                self.assertEqual(scpi_message_io(message), expected)
 
     def test_vaunix_question_is_answerable_by_serial_client(self):
         t = self.open("vaunix")

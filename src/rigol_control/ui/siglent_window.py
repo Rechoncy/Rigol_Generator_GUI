@@ -17,7 +17,7 @@ from ..connections import DeviceConnectionManager
 from ..readback import ReadbackDeferred
 from .. import __version__
 from ..units import from_base, roundtrip_number, to_base, unit_specs
-from ..drivers.scpi import ScpiError
+from ..drivers.scpi import ScpiError, scpi_message_io
 from ..drivers.siglent_ssg import (SiglentSsgDriver, SsgModulation, SsgOutputReadback, SsgPoint, SsgSweep,
                                   SsgCommandError, VIRTUAL_SSG_RESOURCE, capabilities)
 from ..drivers.dg4000 import parse_output_state
@@ -649,8 +649,9 @@ class SiglentWindow(BaseDeviceWindow):
 
     def send_raw(self):
         command = self.command.text()
+        _, contains_write = scpi_message_io(command)
         self._run(lambda: self.driver.raw(command), callback=lambda result: self.log.appendPlainText(f"> {command}\n{result}"),
-                  after_write=not command.strip().endswith("?"))
+                  after_write=contains_write)
 
     def connect_device(self):
         self._invalidate_output_readback("正在连接 · 请连接完成后重新回读")

@@ -58,7 +58,7 @@ from ..drivers.dg4000 import (
 )
 from ..drivers.ni_analog import AnalogInputBlock, AnalogInputConfig, NIDaqAnalogInput
 from ..drivers.ni_counter import NIDaqEdgeCounter
-from ..drivers.scpi import ScpiSession
+from ..drivers.scpi import ScpiSession, scpi_message_io
 from ..models import DeviceKind, DeviceRecord
 from ..repository import DeviceParameterRepository, default_data_dir
 from ..readback import ReadbackDeferred
@@ -2773,9 +2773,10 @@ class DG4000Window(BaseDeviceWindow):
             return
         if not self._require_connection():
             return
+        expects_reply, contains_write = scpi_message_io(command)
 
         def operation() -> str:
-            if command.endswith("?"):
+            if expects_reply:
                 # A raw program message may contain a write or a read-and-clear query.
                 return self.driver.session.query(command, recover=False)
             self.driver.write(command)
@@ -2786,10 +2787,10 @@ class DG4000Window(BaseDeviceWindow):
                 self.scpi_log.appendPlainText(f"> {command}\n{result}")
             else:
                 self.statusBar().showMessage(f"{command} → {result}", 8000)
-            if not command.endswith("?"):
+            if contains_write:
                 self._refresh_output_states()
 
-        self.submit(operation, on_success=completed, after_write=not command.endswith("?"))
+        self.submit(operation, on_success=completed, after_write=contains_write)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self.auto_readback_checkbox.setChecked(False)
@@ -4119,8 +4120,10 @@ class GenericScpiWindow(BaseDeviceWindow):
             QMessageBox.information(self, "尚未连接", "请先连接 VISA 资源。")
             return
 
+        expects_reply, _ = scpi_message_io(command)
+
         def operation() -> str:
-            if command.endswith("?"):
+            if expects_reply:
                 return self.session.query(command)
             self.session.write(command)
             return "已发送"

@@ -10,7 +10,7 @@ import math
 import re
 import time
 
-from .scpi import ScpiError, ScpiSession
+from .scpi import ScpiError, ScpiSession, scpi_message_io
 from ..readback import ReadbackDeferred, check_readback_allowed
 from ..units import to_base
 
@@ -646,7 +646,8 @@ class SiglentSsgDriver:
         command = command.strip()
         if not command or ";" in command or "\n" in command or "\r" in command:
             raise ValueError("诊断仅接受一条命令，不接受复合命令")
-        if "?" in command.split(" ")[0]:
+        expects_reply, _ = scpi_message_io(command)
+        if expects_reply:
             return self.session.query(command)
         with self.session.transaction():
             self._idle()

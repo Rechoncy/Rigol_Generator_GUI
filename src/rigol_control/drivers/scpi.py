@@ -11,6 +11,37 @@ from typing import Protocol
 from .visa_resource_manager import acquire_visa_manager
 
 
+def scpi_message_io(message: str) -> tuple[bool, bool]:
+    """Return (expects_reply, contains_write) using each SCPI program unit's header."""
+    expects_reply = contains_write = False
+    start = pos = 0
+    while pos <= len(message):
+        if pos == len(message) or message[pos] == ";":
+            parts = message[start:pos].split(maxsplit=1)
+            if parts:
+                if parts[0].endswith("?"):
+                    expects_reply = True
+                else:
+                    contains_write = True
+            pos += 1
+            start = pos
+            continue
+        char = message[pos]
+        pos += 1
+        if char in ("'", '"'):
+            # Adjacent doubled quotes resume the same string on the next iteration.
+            end = message.find(char, pos)
+            pos = len(message) if end < 0 else end + 1
+        elif char == "#" and pos < len(message) and message[pos] in "0123456789":
+            digits = int(message[pos])
+            count = message[pos + 1:pos + 1 + digits]
+            if digits == 0:
+                pos = len(message)
+            elif len(count) == digits and count.isascii() and count.isdigit():
+                pos = min(len(message), pos + 1 + digits + int(count))
+    return expects_reply, contains_write
+
+
 class ScpiError(RuntimeError):
     pass
 
