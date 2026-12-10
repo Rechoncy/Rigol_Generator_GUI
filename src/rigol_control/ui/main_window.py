@@ -207,9 +207,9 @@ class DeviceCenterWindow(QMainWindow):
         for dialog in self.findChildren(DeviceDialog):
             if dialog.isVisible() and dialog.record and dialog.record.id == record.id:
                 raise RuntimeError(f"正在编辑“{record.name}”，请先保存或关闭编辑窗口")
-        if change == "delete":
+        if change in {"edit", "delete"}:
             if record.id in self.open_windows:
-                raise RuntimeError(f"请先关闭“{record.name}”的设备设置窗口再删除")
+                raise RuntimeError(f"请先关闭“{record.name}”的设备设置窗口再修改登记")
             if (record.id in self.connection_tasks or record.id in self.probe_tasks
                     or record.id in self._pending_connections):
                 raise RuntimeError("设备正在探测或连接，请等待操作结束后再删除")
@@ -217,7 +217,9 @@ class DeviceCenterWindow(QMainWindow):
                 raise RuntimeError("跨设备任务正在连接此设备，请等待操作结束后再删除")
 
     def apply_registry_change(self, change: str, record: DeviceRecord) -> None:
-        if change == "delete":
+        if change == "edit":
+            self.reload_devices(probe=False)
+        elif change == "delete":
             card = self.cards.pop(record.id, None)
             if card is not None:
                 self.card_widgets.remove(card)

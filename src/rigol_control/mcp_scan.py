@@ -25,6 +25,7 @@ class InputModel(BaseModel):
 
 
 DeviceRef = Annotated[str, Field(min_length=1, max_length=512, description="设备中心的唯一自定义名称或 id:<ID>")]
+RequestID = Annotated[str, Field(min_length=1, max_length=128, description="新操作的唯一 ID，重试同一请求时保留")]
 Channel = Annotated[int, Field(ge=1, le=2, strict=True)]
 Parameter = Literal["frequency", "amplitude", "rf_power"]
 
@@ -32,17 +33,24 @@ Parameter = Literal["frequency", "amplitude", "rf_power"]
 class Setting(InputModel):
     parameter: Parameter
     value: FiniteFloat
-    unit: Literal["Hz", "kHz", "MHz", "GHz", "Vpp", "mVpp", "dBm"]
+    unit: Literal["Hz", "kHz", "MHz", "GHz", "Vpp", "mVpp", "Vrms", "mVrms", "dBm"]
 
 
-class Axis(InputModel):
+class AxisTarget(InputModel):
     device: DeviceRef
     channel: Channel
-    parameter: Parameter
+    parameter: Literal["frequency", "amplitude", "rf_power", "phase", "psk_phase", "fsk_frequency"]
     unit: str
+
+
+class Axis(AxisTarget):
     start: FiniteFloat
     step: FiniteFloat
     count: int = Field(ge=1, le=MAX_SCAN_POINTS)
+
+
+class PointList(AxisTarget):
+    values: list[FiniteFloat] = Field(min_length=1, max_length=MAX_SCAN_POINTS)
 
 
 class Counter(InputModel):
@@ -52,7 +60,7 @@ class Counter(InputModel):
 
 
 class ScanSpec(InputModel):
-    axes: list[Axis] = Field(min_length=1, max_length=MAX_SCAN_AXES)
+    axes: list[Axis | PointList] = Field(min_length=1, max_length=MAX_SCAN_AXES)
     mode: Literal["synchronous", "cartesian"] = "synchronous"
     ni: Counter | None = None
     ssg_mode: Literal["software_step", "native_external"] = "software_step"
@@ -70,7 +78,7 @@ def axis_for(record, channel, parameter, unit, start, step, count):
     axis = LinkageAxis(record.id, linkage_parameter(parameter), channel, unit, start, step, count)
     validate_source_axis(axis, record.kind)
     axis.validate()
-    if axis.parameter in (StepParameter.FREQUENCY, StepParameter.AMPLITUDE):
+    if axis.parameter in (StepParameter.FREQUENCY, StepParameter.FSK_FREQUENCY, StepParameter.AMPLITUDE):
         if min(axis.start, axis.start + axis.step * (axis.count - 1)) <= 0:
             raise ValueError("输出频率和峰峰值必须大于零")
     return axis
@@ -150,19 +158,26 @@ class ScanPlan:
     @classmethod
     def resolve(cls, spec, directory):
         records = directory.repository.list()
-        sources, axes, bindings = {}, [], {}
+        sources, axes, bindings, explicit = {}, [], {}, {}
         for item in spec.axes:
             record = directory.resolve(item.device, records)
             sources[record.id] = record
             bindings[item.device] = record.id
-            axes.append(axis_for(record, item.channel, item.parameter, item.unit,
-                                 item.start, item.step, item.count))
+            if isinstance(item, PointList):
+                axis = axis_for(record, item.channel, item.parameter, item.unit, item.values[0], 0, len(item.values))
+                positive = (StepParameter.FREQUENCY, StepParameter.FSK_FREQUENCY, StepParameter.AMPLITUDE)
+                if axis.parameter in positive and min(item.values) <= 0:
+                    raise ValueError("点表的频率和峰峰值必须大于零")
+                explicit[axis.target] = item.values
+            else:
+                axis = axis_for(record, item.channel, item.parameter, item.unit, item.start, item.step, item.count)
+            axes.append(axis)
         ni = directory.resolve(spec.ni.device, records) if spec.ni else None
         if ni and ni.kind is not DeviceKind.NI_DAQ:
             raise ValueError("计数设备必须是 NI 采集卡")
         if ni:
             bindings[spec.ni.device] = ni.id
-        points = generate_linkage_points(axes, ScanMode(spec.mode))
+        points = generate_linkage_points(axes, ScanMode(spec.mode), explicit_values=explicit)
         native = {r.id for r in sources.values() if r.kind is DeviceKind.SIGLENT_SSG
                   and spec.ssg_mode == "native_external"}
         if spec.ssg_mode == "native_external" and not native:

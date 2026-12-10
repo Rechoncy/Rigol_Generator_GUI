@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import secrets
 import tempfile
+import time
 from pathlib import Path
 
 import httpx
@@ -35,7 +37,10 @@ async def _client(listener, token, control, first, second, ni):
                 names = {t.name for t in (await session.list_tools()).tools}
                 assert {"get_guide", "list_devices", "get_status", "get_capabilities", "preview_scan",
                         "start_scan", "stop_scan", "set_parameters", "set_output", "read_output",
-                        "add_device", "rename_device", "delete_device"} <= names
+                        "add_device", "rename_device", "delete_device", "edit_device", "discover_devices",
+                        "set_connection", "send_scpi", "manage_center", "read_motion_state", "inspect_panel",
+                        "open_control_panel", "use_panel_control", "read_panel_data", "read_analog_samples",
+                        "answer_panel_dialog", "get_panel_request"} <= names
                 guide = await session.call_tool("get_guide", {})
                 assert not guide.isError and "同型号" in guide.content[0].text
                 resource = await session.read_resource("lab://guide/mcp")
@@ -71,6 +76,8 @@ async def _client(listener, token, control, first, second, ni):
                     "settings": [{"parameter": "amplitude", "value": 200, "unit": "mVpp"}]})
                 assert not result.isError and result.structuredContent["confirmation"] == "confirmed", str(result.content)
                 assert not (await session.call_tool("set_output", dict(args, enabled=False, request_id="test-off"))).isError
+                if control.workspace is not None:
+                    await _check_panel(session, ni.id)
                 spec = {"axes": [{"device": second.name, "channel": 2, "parameter": "frequency",
                                   "unit": "kHz", "start": 10, "step": 1, "count": 2}],
                         "ni": {"device": ni.name, "counter": "ctr0", "terminal": "PFI0"}}
@@ -93,10 +100,38 @@ async def _client(listener, token, control, first, second, ni):
                     stopped = await session.call_tool("stop_scan", {"run_id": run_id})
                     assert not stopped.isError and not stopped.structuredContent["devices_reserved"], str(stopped.content)
                 return {"authenticated": True, "read_only_enforced": True, "tools": sorted(names),
+                        "desktop_panel_verified": control.workspace is not None,
                         "registry_crud": True, "selected_by_name": True, "channel_2_verified": True, "ni_scan_stopped": True}
 
 
-def run():
+async def _check_panel(session, device_id):
+    target = {"scope": "device", "device": "id:" + device_id}
+
+    async def call(name, **args):
+        result = await session.call_tool(name, args)
+        assert not result.isError, str(result.content)
+        return result.structuredContent
+
+    async def delivered(request):
+        for _ in range(100):
+            state = await call("get_panel_request", request_id=request["request_id"])
+            if state["delivery"] in ("dispatched", "failed"):
+                assert state["delivery"] == "dispatched", state
+                return
+            await asyncio.sleep(.01)
+        raise AssertionError("panel did not receive the virtual operation")
+
+    await delivered(await call("open_control_panel", target=target, request_id="open-virtual-ni"))
+    view = await call("inspect_panel", target=target, search="模拟输入")
+    tab = next(c for c in view["controls"] if c.get("label") == "模拟输入")
+    await delivered(await call("use_panel_control", target=target, ref=tab["ref"],
+                               operation="click", request_id="view-virtual-ai"))
+    view = await call("inspect_panel", target=target, search="ai_start")
+    assert any(c["key"] == "ai_start" and c["enabled"] for c in view["controls"]), view
+    await delivered(await call("open_control_panel", target=target, action="close", request_id="close-virtual-ni"))
+
+
+def run(app=None):
     with tempfile.TemporaryDirectory() as tmp:
         repo = DeviceRepository(Path(tmp))
         manager = DeviceConnectionManager()
@@ -110,11 +145,28 @@ def run():
         ni = repo.save(DeviceRecord.create(kind=DeviceKind.NI_DAQ, name="实验触发", resource=VIRTUAL_NI_RESOURCE))
         manager.connect(ni)
         previous = [manager.virtual_lab.generator_snapshot(r.resource).channels for r in records]
-        listener = McpListener(control)
+        home = None
+        if app is not None:
+            from rigol_control.ui.main_window import DeviceCenterWindow
+            home = DeviceCenterWindow(repo, manager)
+            home.update_panel.automatic.setChecked(False)
+            home.show()
+            home.open_mcp()
+            control = home.mcp_panel.control
+        listener = home.mcp_panel.listener if home is not None else McpListener(control)
         token = secrets.token_urlsafe(32)
         listener.start(token, port=0)
         try:
-            result = asyncio.run(_client(listener, token, control, first, second, ni))
+            client = _client(listener, token, control, first, second, ni)
+            if app is None:
+                result = asyncio.run(client)
+            else:
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    future = pool.submit(asyncio.run, client)
+                    while not future.done():
+                        app.processEvents()
+                        time.sleep(.002)
+                    result = future.result()
             after = [manager.virtual_lab.generator_snapshot(r.resource).channels for r in records]
             assert previous[0] == after[0] and previous[1][0] == after[1][0]
             assert after[1][1].amplitude_vpp == 0.2 and not after[1][1].output and after[1][1].frequency_hz == 1e4
@@ -122,6 +174,9 @@ def run():
         finally:
             listener.stop()
             listener.thread.join(5)
+            if home is not None:
+                home.close()
+                app.processEvents()
             manager.close_all()
             if listener.active:
                 raise RuntimeError("MCP listener failed to stop")

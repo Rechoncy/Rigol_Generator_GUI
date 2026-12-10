@@ -8,7 +8,7 @@ Windows 安装包、便携 ZIP 和独立 EXE 都内置 Python 和 MCP。使用�
 
 1. 在实验电脑的设备中心点击「Codex 接入」和「启动本机服务」。每次启动服务时进入只读模式。需要回读或控制输出时，先在设备中心连接目标仪器。
 2. 点击「复制 Codex 接入命令」，在新开的终端执行一次。完全退出并重新打开 Codex，让它读取 Windows 当前用户的令牌。
-3. 在同一台电脑的 Codex 中说「列出所有 DG4162，显示名称、序列号和 USB 地址」。在设备中心用「接入权限」选择「设备管理」可整理设备登记。选择「实机控制（含设备管理）」还能下发参数、开关输出和启停扫描。
+3. 在同一台电脑的 Codex 中说「列出所有 DG4162，显示名称、序列号和 USB 地址」。在设备中心用「接入权限」选择「设备管理」可整理设备登记。选择「实机控制（含设备管理）」后可连接仪器、使用设备面板和启停实验。
 
 ```powershell
 codex mcp add lab-control --url http://127.0.0.1:18765/mcp --bearer-token-env-var LAB_CONTROL_MCP_TOKEN
@@ -34,22 +34,23 @@ codex mcp add lab-control --url http://127.0.0.1:18765/mcp --bearer-token-env-va
 | --- | --- |
 | `add_device` | `kind`、`name`、`resource`、`request_id`，可选 `connection` 用于显示连接说明 |
 | `rename_device` | `device`、`new_name`、`request_id` |
+| `edit_device` | `device`、`kind`、`resource`、`connection`、`request_id`。编辑离线且已关闭窗口的登记，保留原 ID |
 | `delete_device` | `device_id`（`list_devices` 返回的 ID）、`request_id` |
 
-`kind` 支持 `dg4000`、`siglent_ssg`、`vaunix_lms`、`ni_daq`、`newport_smc100` 和 `generic_scpi`。三种操作均只写本机登记，通过 `list_devices` 可核对结果。新操作使用新的 `request_id`，同一次请求重试时沿用原 ID 和原参数。
+`kind` 支持 `dg4000`、`siglent_ssg`、`vaunix_lms`、`ni_daq`、`newport_smc100` 和 `generic_scpi`。这四种操作均只写本机登记，通过 `list_devices` 可核对结果。新操作使用新的 `request_id`，同一次请求重试时沿用原 ID 和原参数。
 
 ## 查询与下发
 
 | 工具 | 用途 |
 | --- | --- |
-| `get_guide` | 查看本指南，或通过主题 devices、ssg、newport、triggers 读取随包说明 |
+| `get_guide` | 查看本指南，或通过主题 devices、ssg、newport、triggers、configuration 读取设备、扫描和备份说明 |
 | `list_devices`、`get_capabilities` | 识别仪器、支持的通道、参数与单位 |
 | `get_status` | 查看接入模式、占用、MCP 扫描与带时间戳的最近回读。cached 表示上次观察，stale 表示连接或任务已变化，unknown 表示缺少记录 |
 | `read_output` | 对已连接、空闲的指定通道即时回读。输出关闭时仍可读取配置值 |
 | `set_parameters`、`set_output` | 下发参数或开关输出，随后从仪器回读，返回确认状态 |
 | `preview_scan`、`start_scan`、`stop_scan` | 预览扫描、启动、按 run_id 停止 |
 
-DG 支持 CH1、CH2 的频率和峰峰值（Vpp、mVpp）。鼎阳 SSG 和 Vaunix 使用通道 1、频率和绝对射频功率（dBm）。设备中心还会列出 NI、Newport 和通用 SCPI 设备。NI 可用作步进计数器。支持的具体范围见每台仪器的能力和驱动校验。
+DG 支持 CH1、CH2 的频率和幅度。峰峰值用 Vpp 或 mVpp，有效值用 Vrms 或 mVrms。使用 dBm 时驱动先核实当前有限负载，确认仪器的原生单位后再写入。鼎阳 SSG 和 Vaunix 使用通道 1、频率和绝对射频功率（dBm）。各型号的可用功能可通过 `get_capabilities` 及当前面板查询。
 
 `set_parameters` 的参数示例：
 
@@ -70,3 +71,38 @@ DG 支持 CH1、CH2 的频率和峰峰值（Vpp、mVpp）。鼎阳 SSG 和 Vauni
 同步扫描中各轴点数相同。笛卡尔扫描使用 `mode="cartesian"`。软件步进在第一个 NI 边沿下发 P0，依次处理累计计数。鼎阳可使用 `ssg_mode="native_external"` 预装原生列表（2–500 点）。单台鼎阳可省略 ni，直接用仪器外触发；跨设备原生联动需将公共触发线分别接到仪器和 NI，全部布防完成后再发送触发。鼎阳真实接收数、积压及当前点显示为 null。
 
 每次可启动一个 MCP 扫描。设备中心与 MCP 共用设备占用，停止确认后释放。远端使用 `stop_scan(run_id)`，本机「Codex 接入」中的「停止当前 MCP 扫描」在切回只读或关闭监听后仍可使用。通信失败时查看状态，用原 run_id 显式重试停止。停止扫描与关闭信号源输出是两个操作。
+
+也可将某个轴的 `start`、`step`、`count` 三项换成 `"values":[10,12,10.5]`，以该轴的单位逐点输出。DG 扫描轴支持频率、峰峰值、相位、PSK 相位、FSK 频率。鼎阳和 Vaunix 支持频率与射频功率。
+
+## 设备面板操作（v0.7.34 起）
+
+| 设备或面板 | Codex 可调用的桌面功能 |
+| --- | --- |
+| RIGOL DG4000 | 选择通道和波形、输出负载、调制、扫频、脉冲串、触发步进、存储及 SCPI 控制台 |
+| 鼎阳 SSG | 射频设置、原生 STEP/LIST 点表、触发和恢复、模拟与脉冲调制、状态与诊断 |
+| Vaunix LMS/BLX | 射频、扫频、Chirp、脉冲、适用型号的 BLX 序列、NI 触发步进、状态与存储 |
+| Newport SMC100 | 回读角度和状态码、归零、绝对定位、微动、停止、NI 触发的循环旋转和联动采集 |
+| NI 采集卡 | 计数器与触发、设置 AI 通道和量程、采样、连续写盘、读数、导出 CSV、查看路由及诊断 |
+| 通用 SCPI | 指定设备执行命令或查询，读取返回值和命令日志 |
+| 设备中心、跨设备联动、软件更新 | 发现和连接设备、创建虚拟实验室、导出和恢复配置、编辑保存的联动任务及扫描点表、检查与下载更新、安装版空闲升级 |
+
+每个面板报告当前型号、连接、占用和选件条件下实际可用的控件。选择「只读」可查看已打开的当前页、点表、任务状态及已有采样，或直接回读已连接且空闲的仪器。打开窗口、翻页、设置字段、探测和运行任务使用「实机控制」。本机设置的接入权限和令牌始终由实验电脑上的用户管理。
+
+| 工具 | 用法 |
+| --- | --- |
+| `discover_devices`、`set_connection` | 按 kind 搜索资源，按唯一设备名或 ID 连接、断开。通过 `list_devices` 检查结果 |
+| `open_control_panel`、`inspect_panel` | 打开或关闭 device、linkage 窗口。查看 device、linkage、center 或 updates 的当前状态。可指定 search、offset、limit |
+| `use_panel_control` | 使用本次发现的 ref 点击按钮、设置字段、选择行或编辑单元格。切页后重新读取控件 |
+| `read_panel_data`、`read_analog_samples` | 分页读取点表、诊断日志、NI 或 Newport 联动采集的多通道电压 |
+| `read_motion_state`、`send_scpi` | 查询空闲 Newport 的位置、速度和状态码。通过已连接的 DG、SSG 或通用 SCPI 控制台发送单行命令，按回执的 log_ref 读取日志 |
+| `get_panel_request`、`answer_panel_dialog` | 查询执行回执，读取并回应此次操作打开的确认框 |
+| `manage_center` | probe_saved、create_virtual_lab、export_configuration、import_configuration。导入导出指定实验电脑上的完整 .json 路径，导入可显式设置 reconnect |
+
+**例如，请 Codex 用指定 NI 采集卡读取电压**
+
+1. 用 `list_devices` 查到目标，确认名称与资源地址，再从 `get_capabilities` 取得 `panel`。以 `{"scope":"device","device":"id:<ID>"}` 为 target，确认已连接，调用 `open_control_panel`。
+2. 用 `inspect_panel` 查找「模拟输入」按钮，把返回的 ref 交给 `use_panel_control` 并使用 `operation="click"`。再读取该页，选择通道、量程和采样率，点击「开始采集」。每个动作提供独立的 request_id。
+3. 通过 `get_panel_request` 查询动作。queued 表示已排队，dispatching 表示正在执行窗口操作，dispatched 表示窗口已接收，failed 带有错误说明。通过 `inspect_panel` 的 acquisition 或状态文字核对采集是否真的在运行。若出现确认框，先核对原文再用 dialog_ref 和 button_ref 作答。
+4. 调用 `read_analog_samples`，可指定 `first=0` 和 `limit=128`。返回通道名、各通道采样值、采样率和绝对序号。续读时传入同一个 acquisition_id 和上一页的 next_index。missed 给出请求区间中已被滚动缓冲淘汰的样本数。停止后可继续读取已保留的数据。导出 CSV 时用 value 指定完整的新文件名。
+
+单选项可传选项文字或索引，带单位的字段传 `{"value":200,"unit":"mVpp"}`。编辑点表用 `operation="cells"`，例如 `[{"row":1,"column":0,"value":"1200000000"}]`。行列从 0 开始。使用 `read_panel_data` 检查修改，再通过面板的应用或布防按钮下发。通过设备窗口或联动窗口启动的任务，在原窗口点击停止并查看结果。遇到超时、断线或下发结果不明时，先查看回执、回读和设备占用。

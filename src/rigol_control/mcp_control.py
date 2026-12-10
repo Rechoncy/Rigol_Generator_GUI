@@ -58,8 +58,10 @@ class LabControl:
         self.admit = admit or (lambda records, action: action())
         self.registry_guard = registry_guard
         self.registry_changed = registry_changed
+        self.workspace = None
         self._lock = RLock()
         self._mode = AccessMode.READ_ONLY
+        self.access_generation = 0
         self._run: Run | None = None
         self._requests = OrderedDict()
 
@@ -74,7 +76,10 @@ class LabControl:
 
     def set_access_mode(self, mode):
         with self._lock:
-            self._mode = AccessMode(mode)
+            next_mode = AccessMode(mode)
+            if self._mode is not next_mode:
+                self.access_generation += 1
+                self._mode = next_mode
 
     def set_control_mode(self, enabled: bool):
         self.set_access_mode(AccessMode.CONTROL if enabled else AccessMode.READ_ONLY)
@@ -109,11 +114,15 @@ class LabControl:
         dg = kind is DeviceKind.DG4000
         return {**row, "channels": ([1, 2] if dg else [1]) if kind in SOURCES else [],
                 "parameters": ({"frequency": ["Hz", "kHz", "MHz", "GHz"],
-                                **({"amplitude": ["mVpp", "Vpp"]} if dg else {"rf_power": ["dBm"]})}
+                                **({"amplitude": ["mVpp", "Vpp", "mVrms", "Vrms", "dBm"]} if dg else {"rf_power": ["dBm"]})}
                                if kind in SOURCES else {}),
                 "limits": limits, "supports_output": source, "supports_ni_step": source,
+                "scan_parameters": (["frequency", "amplitude", "phase", "psk_phase", "fsk_frequency"] if dg
+                                    else ["frequency", "rf_power"] if kind in SOURCES else []),
                 "supports_native_external": source and kind is DeviceKind.SIGLENT_SSG,
                 "is_trigger_counter": kind is DeviceKind.NI_DAQ,
+                "panel": {"scope": "device", "device": f"id:{record.id}"},
+                "panel_control_available": self.workspace is not None and self.writable,
                 "control_available": source and row["connected"] and self.writable}
 
     def status(self, device=None):
@@ -239,6 +248,32 @@ class LabControl:
 
         return self._change_registry(request_id, ("delete", reference), reference, delete)
 
+    def edit_device(self, device, kind, resource, connection, request_id):
+        def edit(record):
+            new = record.updated(kind=DeviceKind(kind), resource=resource.strip(), connection=connection.strip())
+            if (new.kind, new.resource, new.connection) == (record.kind, record.resource, record.connection):
+                return record, False
+            with self.manager.removing_offline_record(record):
+                return self.directory.repository.save(new), True
+        return self._change_registry(request_id, ("edit", device, kind, resource, connection), device, edit)
+
+    def read_motion_state(self, device):
+        record = self._resolve(device)
+        if record.kind is not DeviceKind.NEWPORT_SMC100:
+            raise ValueError("请选择 Newport SMC100 旋转台")
+        owner = f"mcp-output:{uuid4()}"
+        self._reserve(owner, [record], {device: record.id}, write=False)
+        try:
+            stage = self.manager.newport_device_for(record)
+            position = stage.position()
+            state = stage.status()
+            return {"id": record.id, "position_deg": position, "velocity_deg_s": stage.velocity(),
+                    "state": state.state, "error": state.error, "ready": state.ready,
+                    "description": state.description, "guidance": state.guidance,
+                    "read_at": datetime.now(timezone.utc).isoformat()}
+        finally:
+            self.manager.release_devices(owner)
+
     def _driver(self, record):
         if record.kind is DeviceKind.DG4000:
             return self.manager.dg_driver_for(record)
@@ -256,9 +291,16 @@ class LabControl:
             raise ValueError("该设备或通道不支持输出操作，使用 get_capabilities 查看支持范围")
         write = settings is not None or enabled is not None
         values = ()
+        native = None
         if settings is not None:
-            axes = [axis_for(record, channel, s.parameter, s.unit, s.value, 0, 1) for s in settings]
-            values = generate_linkage_points(axes, ScanMode.SYNCHRONOUS)[0].grouped()[record.id]
+            if len({s.parameter for s in settings}) != len(settings):
+                raise ValueError("同一通道不能重复指定同一参数")
+            native = next((s for s in settings if dg and s.parameter == "amplitude" and
+                           s.unit in ("Vrms", "mVrms", "dBm")), None)
+            axes = [axis_for(record, channel, s.parameter, s.unit, s.value, 0, 1)
+                    for s in settings if s is not native]
+            if axes:
+                values = generate_linkage_points(axes, ScanMode.SYNCHRONOUS)[0].grouped()[record.id]
         owner = f"mcp-output:{uuid4()}"
         self._reserve(owner, [record], {device: record.id}, write=write)
         try:
@@ -271,6 +313,8 @@ class LabControl:
             revision = (self.manager.note_output_change(record) if write else
                         self.manager.output_readback_activity(record).revision)
             try:
+                if native:
+                    driver.set_native_amplitude(channel, native.value, native.unit)
                 if values:
                     writer.apply_steps(values)
                 elif enabled is not None:
@@ -292,6 +336,11 @@ class LabControl:
                       "reading": asdict(reading)}
             if write:
                 checks = []
+                if native:
+                    expected = native.value / 1000 if native.unit == "mVrms" else native.value
+                    unit = "DBM" if native.unit == "dBm" else "VRMS"
+                    checks.append(reading.native_amplitude_unit == unit and
+                                  isclose(reading.amplitude, expected, rel_tol=1e-7, abs_tol=1e-9))
                 for v in values:
                     if v.parameter.value == "frequency":
                         actual = reading.frequency_hz

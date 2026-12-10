@@ -553,6 +553,31 @@ class DG4000Driver:
             check_readback_allowed(should_continue)
         return tuple(results)
 
+    def set_native_amplitude(self, channel: int, value: float, unit: str) -> None:
+        """Select and verify the explicitly requested unit before sending a bare level."""
+        validate_channel(channel)
+        if unit not in ("Vrms", "mVrms", "dBm") or (unit != "dBm" and value <= 0):
+            raise ValueError("有效值需大于零，或使用有符号 dBm")
+        level = finite_number(value / 1000 if unit == "mVrms" else value)
+        native = "DBM" if unit == "dBm" else "VRMS"
+        voltage = f":SOUR{channel}:VOLT"
+        with self.session.transaction():
+            self._check_recovered_identity(self._identity or self.identity)
+            self.ensure_independent_channels()
+            if native == "DBM":
+                reply = self.session.query(f":OUTP{channel}:LOAD?").strip()
+                try:
+                    load = float(reply)
+                except ValueError:
+                    load = None
+                if load is None or not 1 <= load <= 10_000:
+                    raise ValueError(f"CH{channel} 负载未确认为有限阻抗 ({reply!r})，无法设置 dBm")
+            self.session.write(f"{voltage}:UNIT {native}")
+            reported = self.session.query(f"{voltage}:UNIT?").strip().strip('"').upper()
+            if reported != native:
+                raise ValueError(f"CH{channel} 未确认幅度单位 {native}，未发送幅度值")
+            self.session.write(f"{voltage} {level}")
+
     def set_output_load(self, channel: int, load_ohms: int | None) -> None:
         validate_channel(channel)
         self._write_configuration(

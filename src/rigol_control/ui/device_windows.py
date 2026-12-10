@@ -2760,6 +2760,7 @@ class DG4000Window(BaseDeviceWindow):
         console_layout.addWidget(self.scpi_input)
         console_layout.addWidget(self.scpi_log)
         execute = QPushButton("执行")
+        self.console_execute = execute
         execute.setObjectName("PrimaryButton")
         execute.clicked.connect(lambda: self._execute_scpi(self.scpi_input.text()))
         console_layout.addWidget(execute, alignment=Qt.AlignmentFlag.AlignLeft)
@@ -2775,7 +2776,8 @@ class DG4000Window(BaseDeviceWindow):
 
         def operation() -> str:
             if command.endswith("?"):
-                return self.driver.query(command)
+                # A raw program message may contain a write or a read-and-clear query.
+                return self.driver.session.query(command, recover=False)
             self.driver.write(command)
             return "已发送"
 
@@ -3755,18 +3757,16 @@ class NIDeviceWindow(BaseDeviceWindow):
         self.ai_stream_path.setText(str(destination))
         return destination
 
-    def _save_analog_csv(self) -> None:
+    def _save_analog_csv(self, *, path=None) -> None:
         controller = self.analog_controller
         if controller is None or controller.snapshot().retained_samples == 0:
             QMessageBox.information(self, "没有数据", "请先完成一次模拟输入采集。")
             return
         default_name = f"NI_AI_{datetime.now():%Y%m%d_%H%M%S}.csv"
-        path, _filter = QFileDialog.getSaveFileName(
-            self,
-            "保存模拟输入数据",
-            str(Path.cwd() / default_name),
-            "CSV 数据 (*.csv)",
-        )
+        if path is None:
+            path, _filter = QFileDialog.getSaveFileName(
+                self, "保存模拟输入数据", str(Path.cwd() / default_name), "CSV 数据 (*.csv)",
+            )
         if not path:
             return
         destination = Path(path)
@@ -4047,6 +4047,7 @@ class GenericScpiWindow(BaseDeviceWindow):
         console_layout.addWidget(self.generic_input)
         console_layout.addWidget(self.generic_log)
         send = QPushButton("发送")
+        self.console_execute = send
         send.setObjectName("PrimaryButton")
         send.clicked.connect(self._generic_send)
         console_layout.addWidget(send, alignment=Qt.AlignmentFlag.AlignLeft)

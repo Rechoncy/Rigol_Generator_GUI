@@ -126,7 +126,7 @@ def linkage_point_count(
     return total
 
 
-def _axis_values(axis: LinkageAxis) -> tuple[LinkageStepValue, ...]:
+def _axis_values(axis: LinkageAxis, values=None) -> tuple[LinkageStepValue, ...]:
     return tuple(
         LinkageStepValue(
             device_id=axis.device_id,
@@ -136,7 +136,7 @@ def _axis_values(axis: LinkageAxis) -> tuple[LinkageStepValue, ...]:
             display_value=value,
             unit_key=axis.unit_key,
         )
-        for value in linear_scan_points(axis.start, axis.step, axis.count)
+        for value in (linear_scan_points(axis.start, axis.step, axis.count) if values is None else values)
     )
 
 
@@ -145,10 +145,14 @@ def generate_linkage_points(
     mode: ScanMode,
     *,
     maximum: int = MAX_SCAN_POINTS,
+    explicit_values: dict | None = None,
 ) -> tuple[LinkagePoint, ...]:
     normalized = validate_linkage_axes(axes)
     total = linkage_point_count(normalized, mode, maximum=maximum)
-    series = tuple(_axis_values(axis) for axis in normalized)
+    explicit_values = explicit_values or {}
+    if any(len(explicit_values[axis.target]) != axis.count for axis in normalized if axis.target in explicit_values):
+        raise ValueError("手工点表行数与扫描轴点数不一致")
+    series = tuple(_axis_values(axis, explicit_values.get(axis.target)) for axis in normalized)
     if mode is ScanMode.SYNCHRONOUS:
         return tuple(
             LinkagePoint(tuple(values[index] for values in series))

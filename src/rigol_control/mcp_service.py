@@ -16,7 +16,8 @@ from pydantic import Field, StrictBool
 from starlette.responses import PlainTextResponse
 import uvicorn
 
-from .mcp_scan import Channel, DeviceRef, ScanSpec, Setting
+from .mcp_scan import Channel, DeviceRef, RequestID, ScanSpec, Setting
+from .mcp_panel_tools import register_panel_tools
 from .models import DeviceKind
 from .runtime import bundle_root, is_frozen
 
@@ -24,10 +25,9 @@ from .runtime import bundle_root, is_frozen
 PORT = 18765
 TOKEN_ENV = "LAB_CONTROL_MCP_TOKEN"
 GUIDES = {"mcp": "MCP_CN.md", "devices": "USER_MANUAL_CN.md", "ssg": "SIGLENT_SSG_CN.md",
-          "newport": "NEWPORT_ROTATION_CN.md", "triggers": "DG4000_TRIGGER_AUDIT_CN.md"}
-Topic = Literal["mcp", "devices", "ssg", "newport", "triggers"]
-RequestID = Annotated[str, Field(min_length=1, max_length=128,
-                                 description="每次新操作的唯一 ID；同一操作结果未知时保留此 ID")]
+          "newport": "NEWPORT_ROTATION_CN.md", "triggers": "DG4000_TRIGGER_AUDIT_CN.md",
+          "configuration": "CONFIG_BACKUP_CN.md"}
+Topic = Literal["mcp", "devices", "ssg", "newport", "triggers", "configuration"]
 DisplayName = Annotated[str, Field(min_length=1, max_length=512, description="设备中心自定义显示名称")]
 Result = dict[str, Any]
 
@@ -72,6 +72,8 @@ def create_mcp(control, port):
         "先调用 get_guide 和 list_devices，核对自定义名称、资源地址和设备 ID。用 id:<ID> 定位同型号设备。"
         "设备管理模式允许添加、改名、按 ID 删除离线登记。添加需要用户提供或核实的资源地址。"
         "get_status 是缓存，read_output 才会回读。先 preview_scan，再用同一组设备 ID 启动。"
+        "全功能设备操作使用 open_control_panel、inspect_panel 和 use_panel_control，随后核对面板和实际回读。"
+        "NI 原始数据用 read_analog_samples，Newport 状态用 read_motion_state。"
         "任何未确认下发先核对状态，不要用新的 request_id 重发。"),
         host="127.0.0.1", port=port, stateless_http=True, json_response=True, log_level="WARNING",
         transport_security=TransportSecuritySettings(allowed_hosts=[host], allowed_origins=[f"http://{host}"]))
@@ -79,7 +81,7 @@ def create_mcp(control, port):
 
     @app.resource("lab://guide/{topic}", mime_type="text/markdown")
     def manual(topic: str) -> str:
-        """内置说明主题 mcp、devices、ssg、newport、triggers。"""
+        """内置说明主题 mcp、devices、ssg、newport、triggers、configuration。"""
         return guide(topic)
 
     @app.tool(annotations=readonly)
@@ -133,7 +135,7 @@ def create_mcp(control, port):
     async def set_parameters(device: DeviceRef, channel: Channel,
                              settings: Annotated[list[Setting], Field(min_length=1, max_length=2)],
                              request_id: RequestID) -> Result:
-        """实机控制。下发频率、DG 峰峰值或 RF 功率，随后回读指定通道确认。"""
+        """实机控制。设置频率、DG 幅度（峰峰值、有效值或有限负载 dBm）或 RF 功率，回读指定通道确认。"""
         return await asyncio.to_thread(control.set_parameters, device, channel, settings, request_id)
 
     @app.tool()
@@ -151,6 +153,7 @@ def create_mcp(control, port):
         """实机控制。停止对应的 MCP 扫描。停止未确认时保留占用，可按原 run_id 重试。"""
         return await asyncio.to_thread(control.stop_scan, run_id)
 
+    register_panel_tools(app, control)
     return app
 
 

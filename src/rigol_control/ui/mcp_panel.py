@@ -12,19 +12,19 @@ from .widgets import CallTask
 
 
 class DesktopAdmission(QObject):
-    requested = pyqtSignal(object, object, object)
+    requested = pyqtSignal(object, object, object, bool)
 
     def __init__(self, home):
         super().__init__(home)
         self.home = home
         self.requested.connect(self.run, Qt.ConnectionType.QueuedConnection)
 
-    def __call__(self, records, action):
+    def __call__(self, records, action, *, observe=False):
         done = Future()
         if QThread.currentThread() == self.thread():
-            self.run(records, action, done)
+            self.run(records, action, done, observe)
         else:
-            self.requested.emit(records, action, done)
+            self.requested.emit(records, action, done, observe)
         try:
             return done.result(timeout=5)
         except TimeoutError:
@@ -32,19 +32,20 @@ class DesktopAdmission(QObject):
                 raise RuntimeError("设备中心尚未受理请求，请待界面空闲后重试")
             return done.result()
 
-    def run(self, records, action, done):
+    def run(self, records, action, done, observe=False):
         if not done.set_running_or_notify_cancel():
             return
         try:
             home = self.home
-            if (home._transfer_task is not None or home.installation_controller.preparing
+            if not observe and (home._transfer_task is not None or home.installation_controller.preparing
                     or home._configuration_recovery_failed or home._mcp_closing):
                 raise RuntimeError("设备中心正在关闭、更新或处理配置")
             resources = {home.connection_manager.physical_resource(r) for r in records}
             for child in home.open_windows.values():
                 if home.connection_manager.physical_resource(child.record) in resources:
+                    busy = getattr(child, "_busy", False)
                     if (getattr(child, "_call_tasks", None) or getattr(child, "_manual_busy", False)
-                            or getattr(child, "_manual_cleanup_pending", False) or getattr(child, "_busy", False)):
+                            or getattr(child, "_manual_cleanup_pending", False) or (busy() if callable(busy) else busy)):
                         raise RuntimeError(f"设备“{child.record.name}”的界面操作尚未完成")
             done.set_result(action())
         except Exception as exc:
@@ -60,6 +61,8 @@ class McpPanel(QDialog):
         self.control = LabControl(home.repository, home.connection_manager, admit=self.admission,
                                   registry_guard=home.check_registry_change,
                                   registry_changed=home.apply_registry_change)
+        from .mcp_workspace import DesktopWorkspace
+        self.control.workspace = DesktopWorkspace(home, self.control, self.admission)
         self.listener = McpListener(self.control)
         self.pool = home.thread_pool
         self.entry_button = home.mcp_button

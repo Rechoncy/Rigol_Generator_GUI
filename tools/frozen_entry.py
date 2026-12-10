@@ -2180,7 +2180,7 @@ def _bundle_self_test(report_path: Path) -> int:
         if dialog_errors:
             raise RuntimeError("\n".join(dialog_errors))
         from mcp_smoke import run as mcp_smoke
-        report["mcp_loopback_virtual"] = mcp_smoke()
+        report["mcp_loopback_virtual"] = mcp_smoke(app)
         report["success"] = True
     except BaseException:
         report["error"] = traceback.format_exc()

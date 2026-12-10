@@ -394,14 +394,28 @@ class AnalogAcquisitionController:
             self._state = AnalogAcquisitionState.STOPPED
         self._publish(None)
 
-    def dataset(self) -> AnalogDataset:
+    def dataset(self, *, first: int | None = None, limit: int | None = None) -> AnalogDataset:
+        """Return retained samples, optionally a bounded page starting at an absolute sample index."""
+        from itertools import islice
+
         with self._lock:
             retained = len(self._buffers[0]) if self._buffers else 0
+            oldest = self._total_samples - retained
+            start = oldest if first is None else min(self._total_samples, max(oldest, first))
+            offset = start - oldest
+            count = retained - offset if limit is None else min(limit, retained - offset)
+            # Reading the live tail of a multi-million-sample buffer should not walk its full length.
+            def portion(buffer):
+                if offset > retained - offset - count:
+                    skip = retained - offset - count
+                    return tuple(reversed(tuple(islice(reversed(buffer), skip, skip + count))))
+                return tuple(islice(buffer, offset, offset + count))
+
             return AnalogDataset(
                 channel_names=self._channel_names,
                 sample_rate_hz=self._sample_rate_hz,
-                first_sample_index=max(0, self._total_samples - retained),
-                samples=tuple(tuple(values) for values in self._buffers),
+                first_sample_index=start,
+                samples=tuple(portion(values) for values in self._buffers),
             )
 
     def save_csv(self, path: str | Path) -> Path:

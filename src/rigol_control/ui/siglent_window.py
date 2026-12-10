@@ -525,7 +525,7 @@ class SiglentWindow(BaseDeviceWindow):
             read_modulation=True))
         self.command = self._bind("diagnostics.command", QLineEdit("*IDN?"))
         layout.addWidget(self.command)
-        self._button(layout, "执行单条 SCPI", self.send_raw)
+        self.console_execute = self._button(layout, "执行单条 SCPI", self.send_raw)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(300)
