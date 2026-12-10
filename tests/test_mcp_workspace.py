@@ -390,12 +390,16 @@ class WorkspaceTests(unittest.TestCase):
             query.assert_any_call("*IDN?", recover=False)
         target = self.targets["scpi"]
         result = self.done(self.ws.console(target, "*IDN?", self.key()))
-        self.wait(lambda: "RIGOL" in self.ws.read_detail(target, result["log_ref"], 0, 1000)["text"].upper())
         generic = self.home.open_windows[target.device[3:]]
+        # Connecting already logs the instrument identity. Wait for this query's
+        # own reply and for the worker to release the console before sending again.
+        self.wait(lambda: not generic._call_tasks and
+                  "> *IDN?\nRIGOL" in self.ws.read_detail(target, result["log_ref"], 0, 1000)["text"].upper())
         command = ":SOUR1:VOLT? MAX"
         with patch.object(generic.session, "query", wraps=generic.session.query) as query:
             self.done(self.ws.console(target, command, self.key()))
-            self.wait(lambda: command in self.ws.read_detail(target, result["log_ref"], 0, 2000)["text"])
+            self.wait(lambda: not generic._call_tasks and
+                      command in self.ws.read_detail(target, result["log_ref"], 0, 2000)["text"])
             query.assert_any_call(command)
         self.done(self.ws.center(target, "disconnect", None, False, self.key()))
         self.wait(lambda: not self.control.capabilities(target.device)["connected"] and not self.home.connection_tasks)

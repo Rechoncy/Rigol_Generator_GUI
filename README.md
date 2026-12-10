@@ -2,15 +2,15 @@
 
 这是一个面向 RIGOL DG4000、鼎阳 SIGLENT SSG、Vaunix Lab Brick LMS/BLX 信号源、Newport SMC100CC / PR50CC 旋转台与 NI DAQ 的多设备桌面控制程序。首页用于保存和管理多台设备；点击设备卡片后，会打开独立的设备设置窗口，多台设备窗口可同时存在。
 
-**Windows 发行包**提供安装 EXE、便携 ZIP 和独立 EXE。三者均内置 Python、Qt、MCP、仪器 Python 接口与 Vaunix x64 SDK DLL。[下载最新正式版](https://github.com/Rechoncy/Rigol_Generator_GUI/releases/latest) · [v0.7.33 发行说明](release/NOTES-0.7.33.md)
+**Windows 发行包**提供安装 EXE、便携 ZIP 和独立 EXE。三者均内置 Python、Qt、MCP、仪器 Python 接口与 Vaunix x64 SDK DLL。[下载最新正式版](https://github.com/Rechoncy/Rigol_Generator_GUI/releases/latest) · [历史版本](https://github.com/Rechoncy/Rigol_Generator_GUI/releases)
 
-v0.7.35 源码支持 Codex 读取可见波形和设备卡片的连接详情、核对扫描点表选中行，或按请求 ID 取回指定仪器的 SCPI 回复。多台 DG4162 可按自定义名称和序列号选定设备 ID。实验电脑可选择只读、设备管理或实机控制权限。[MCP 使用指南](docs/MCP_CN.md) · [v0.7.35 变更说明](release/NOTES-0.7.35.md)
+v0.7.35 支持 Codex 读取可见波形和设备卡片的连接详情、核对扫描点表选中行，或按请求 ID 取回指定仪器的 SCPI 回复。多台 DG4162 可按自定义名称和序列号选定设备 ID。实验电脑可选择只读、设备管理或实机控制权限。[MCP 使用指南](docs/MCP_CN.md) · [v0.7.35 变更说明](release/NOTES-0.7.35.md)
 
 当前跨设备联动支持 **RIGOL DG4000、Vaunix LMS/BLX 和 SIGLENT SSG**。三类源都可参与同步联动和笛卡尔组合，联合点表可手工编辑并保存。DG 保留双通道五类参数和 Vpp/mVpp；Vaunix、SSG 使用单射频输出的频率和明确的绝对功率 dBm，功率步长为 dB，不能把旧 DG 电压幅度改解释为 dBm。
 
 鼎阳可选择 NI 软件逐点设置，或仪器原生列表与公共外部触发。软件模式保持首触发 P0、有序累计计数和设备完成屏障；原生模式把完整展开点表预装至仪器，NI 与仪器 EXT TRIG 分别接收同一外部信号，仪器自行推进。原生列表为 2–500 行；NI 计数不代表 SSG 真实接收、积压或点位，无法查询的数据标为未知。原生停止必须回读 OFF，失败保留占用；显式重试可重连同一身份后仅确认停止，不恢复旧扫描或重放参数。操作、接线、恢复与实机验证边界见[使用说明第 11 节](docs/USER_MANUAL_CN.md#11-跨设备联动任务中心)。
 
-v0.7.33 正式附件的本地副本位于 `dist/published/v0.7.33/`，本地构建位于 `dist/local/v0.7.33/`。安装版支持自动检测、下载、校验及空闲退出后保留数据升级。
+正式附件在本地按标签保存到 `dist/published/<标签>/`，本地构建保存在 `dist/local/<标签>/`。安装版支持自动检测、下载、校验及空闲退出后保留数据升级。
 
 软件图标以波形、采样点和旋转箭头表示信号源、采集与循环扫描。仓库根目录原有的 `Lab Control Center.exe` 是供源码运行的小型启动器，依赖目标电脑的 64 位 Python 3.10+ / PyQt6；它不是上述发行附件。开发者可继续使用它或 `run_app.cmd`。
 
@@ -80,7 +80,7 @@ v0.7.33 正式附件的本地副本位于 `dist/published/v0.7.33/`，本地构�
 
 ### 使用安装程序 EXE
 
-下载并运行 `Lab-Control-Center-0.7.33-windows-x64-setup.exe`。安装默认仅针对当前 Windows 用户，程序位于 `%LOCALAPPDATA%\Programs\LabControlCenter`，数据位于 `%LOCALAPPDATA%\RigolGeneratorControl\data`。安装包内置 Python 和 Qt。连接真实仪器时，请准备对应的 VISA、NI-DAQmx、串口或 USB 驱动。[下载 v0.7.33 安装包](https://github.com/Rechoncy/Rigol_Generator_GUI/releases/download/v0.7.33/Lab-Control-Center-0.7.33-windows-x64-setup.exe)
+下载并运行 `Lab-Control-Center-0.7.35-windows-x64-setup.exe`。安装默认仅针对当前 Windows 用户，程序位于 `%LOCALAPPDATA%\Programs\LabControlCenter`，数据位于 `%LOCALAPPDATA%\RigolGeneratorControl\data`。安装包内置 Python 和 Qt。连接真实仪器时，请准备对应的 VISA、NI-DAQmx、串口或 USB 驱动。[下载 v0.7.35 安装包](https://github.com/Rechoncy/Rigol_Generator_GUI/releases/download/v0.7.35/Lab-Control-Center-0.7.35-windows-x64-setup.exe)
 
 安装版首页提供“下载后自动安装（空闲时）”，也可关闭后点击“安装更新”。升级不会强制终止实验：存在扫描、采集、后台通信或未确认清理时，先保留程序与任务；只有正常关闭被接受后才启动安装程序。卸载保留独立用户数据和备份，恢复失败或同名文件内容冲突时保留现场，不能把失败当作升级成功。旧便携版迁移步骤见[使用说明](docs/USER_MANUAL_CN.md#45-安装版-exe-与保留数据升级)。
 
@@ -88,10 +88,10 @@ v0.7.33 正式附件的本地副本位于 `dist/published/v0.7.33/`，本地构�
 
 ### 使用便携发行版
 
-从 GitHub 下载便携文件和校验清单。构建与验收记录见同组附件 `release-manifest.json`。[v0.7.33 下载页](https://github.com/Rechoncy/Rigol_Generator_GUI/releases/tag/v0.7.33)
+从 GitHub 下载便携文件和校验清单。构建与验收记录见同组附件 `release-manifest.json`。[v0.7.35 下载页](https://github.com/Rechoncy/Rigol_Generator_GUI/releases/tag/v0.7.35)
 
-- 完整解压 `Lab-Control-Center-0.7.33-windows-x64-portable.zip` 后运行其中的 `Lab Control Center.exe`，保留 `_internal/`。
-- 双击单文件 `Lab-Control-Center-0.7.33-windows-x64.exe` 可直接启动，持久化配置默认保存在 EXE 旁的 `data/`。
+- 完整解压 `Lab-Control-Center-0.7.35-windows-x64-portable.zip` 后运行其中的 `Lab Control Center.exe`，保留 `_internal/`。
+- 双击单文件 `Lab-Control-Center-0.7.35-windows-x64.exe` 可直接启动，持久化配置默认保存在 EXE 旁的 `data/`。
 
 两种格式默认使用 EXE 旁的 `data/`；`--data-dir` 和 `RIGOL_GUI_DATA_DIR` 可以覆盖。迁移时复制程序与 `data/`，用户另选位置的采集文件需一并迁移。旧源码版 AppData 配置不会自动迁移，可用首页“导出配置 / 导入配置”。详见[便携迁移与升级](release/README.md#3-保存迁移与升级)。
 
