@@ -1,10 +1,8 @@
 # Windows 安装版与便携发行版使用及构建说明
 
-v0.7.33 本地构建新增 MCP 设备登记管理。安装后从设备中心进入「Codex 接入」，选择「设备管理」，即可添加仪器、修改名称和删除离线登记。配置与仪器选择见[接入指南](../docs/MCP_CN.md)。
+v0.7.33 新增 MCP 设备登记管理。安装后从设备中心进入「Codex 接入」，选择「设备管理」，即可添加仪器、修改名称和删除离线登记。配置与仪器选择见[接入指南](../docs/MCP_CN.md)。
 
-上一正式发行版为 0.7.32，目标平台为 Windows 10/11 x64。发行页为 [v0.7.32 GitHub Release](https://github.com/Rechoncy/Rigol_Generator_GUI/releases/tag/v0.7.32)。v0.7.32 的本机 MCP 接入见[该版说明](NOTES-0.7.32.md)，实际验收以标签工作流及同组清单为准。
-
-本地 v0.7.33 文件保存在 `dist/local/v0.7.33/`，正式文件副本使用 `dist/published/v0.7.32/`，保留 v0.7.30 正式/候选及更早交付，不覆盖旧包或用户数据。连接隔离、更新下载与保留数据安装规则继续保留。
+目标平台为 Windows 10/11 x64。正式附件由 GitHub Actions 从版本标签构建，本地副本存放在 `dist/published/v0.7.33/`，本机构建存放在 `dist/local/v0.7.33/`。[v0.7.33 下载页](https://github.com/Rechoncy/Rigol_Generator_GUI/releases/tag/v0.7.33) · [本版说明](NOTES-0.7.33.md)
 
 发行版包含运行程序所需的 Python、Qt、PyVISA、pyserial、nidaqmx 和 Vaunix x64 SDK DLL，提供安装 EXE、便携 ZIP 与独立 EXE。目标电脑无需安装 Python、pip 或创建虚拟环境，首次启动也无需联网下载 Python 组件。内置运行时只供本软件使用，不修改系统 Python；实体仪器所需系统驱动仍按第 4 节准备。
 
@@ -20,9 +18,9 @@ v0.7.33 本地构建新增 MCP 设备登记管理。安装后从设备中心进�
 | `Lab-Control-Center-0.7.33-windows-x64-source.zip` | 本次构建使用的源码与文档快照 | 维护、依赖许可要求及问题复现 |
 | `RELEASE-NOTES.md` | 查看本版改动和验证范围 | 升级前阅读 |
 
-项目地址：[Rigol_Generator_GUI](https://github.com/Rechoncy/Rigol_Generator_GUI)。正式发行文件从 [v0.7.32 GitHub Release](https://github.com/Rechoncy/Rigol_Generator_GUI/releases/tag/v0.7.32) 下载，由版本标签对应的提交重新构建。发布附件本地副本位于 `dist/published/v0.7.32/`，自行构建输出目录为 `dist/release/`；仓库中的 `release/` 保存说明与版本记录。产物生成、实际携带内容及运行验收以同组附件 `release-manifest.json` 为准，完整性可用 `SHA256SUMS.txt` 核对。
+使用同一发行页的 `SHA256SUMS.txt` 核对下载文件。`release-manifest.json` 记录标签对应的源码提交、构建内容及验收结果。自行构建输出目录为 `dist/release/`，仓库中的 `release/` 保存说明与版本记录。[项目仓库](https://github.com/Rechoncy/Rigol_Generator_GUI)
 
-上表和运行示例使用本地构建 v0.7.33，验收结果记录在同组 `release-manifest.json`。数据位置和迁移见[安装版操作](../docs/USER_MANUAL_CN.md#45-安装版-exe-与保留数据升级)。
+上表和运行示例使用 v0.7.33 的文件名。数据位置和迁移见[安装版操作](../docs/USER_MANUAL_CN.md#45-安装版-exe-与保留数据升级)。
 
 仓库根目录原有的小型 `Lab Control Center.exe` 是源码启动器，仍需外部 Python/PyQt6；它与上述编译产物不同。使用免 Python 版本时，应下载发行附件或按第 7 节构建。
 
