@@ -3,10 +3,10 @@ from __future__ import annotations
 
 from concurrent.futures import Future
 
-from PyQt6.QtCore import QObject, QThread, QTimer, Qt, pyqtSignal
-from PyQt6.QtWidgets import QApplication, QCheckBox, QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PyQt6.QtCore import QObject, QSignalBlocker, QThread, QTimer, Qt, pyqtSignal
+from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
-from ..mcp_control import LabControl
+from ..mcp_control import AccessMode, LabControl
 from ..mcp_service import McpListener, registration_command, user_token
 from .widgets import CallTask
 
@@ -57,7 +57,9 @@ class McpPanel(QDialog):
         self.setWindowTitle("Codex 接入")
         self.setMinimumWidth(520)
         self.admission = DesktopAdmission(home)
-        self.control = LabControl(home.repository, home.connection_manager, admit=self.admission)
+        self.control = LabControl(home.repository, home.connection_manager, admit=self.admission,
+                                  registry_guard=home.check_registry_change,
+                                  registry_changed=home.apply_registry_change)
         self.listener = McpListener(self.control)
         self.pool = home.thread_pool
         self.entry_button = home.mcp_button
@@ -73,9 +75,16 @@ class McpPanel(QDialog):
         self.copy.clicked.connect(lambda: QApplication.clipboard().setText(registration_command(self.listener.port)))
         buttons.addWidget(self.copy)
         layout.addLayout(buttons)
-        self.write = QCheckBox("允许 Codex 下发参数、切换输出和启动／停止扫描")
-        self.write.toggled.connect(self.control.set_control_mode)
-        layout.addWidget(self.write)
+        access = QHBoxLayout()
+        access.addWidget(QLabel("接入权限"))
+        self.mode_selector = QComboBox()
+        self.mode_selector.addItem("只读", AccessMode.READ_ONLY.value)
+        self.mode_selector.addItem("设备管理", AccessMode.DEVICE_MANAGEMENT.value)
+        self.mode_selector.addItem("实机控制（含设备管理）", AccessMode.CONTROL.value)
+        self.mode_selector.currentIndexChanged.connect(
+            lambda _: self.control.set_access_mode(self.mode_selector.currentData()))
+        access.addWidget(self.mode_selector, 1)
+        layout.addLayout(access)
         hint = QLabel("首次启动后，在新开的终端运行接入命令，并完全重启 Codex 以加载当前用户令牌。"
                       "可直接使用设备中心的自定义名称。同名设备请使用设备 ID。")
         hint.setWordWrap(True)
@@ -108,11 +117,12 @@ class McpPanel(QDialog):
     def refresh(self):
         active = self.listener.active
         serving = active and self.listener.server.started and not self.listener.server.should_exit
-        self.write.setEnabled(bool(serving))
-        self.write.setChecked(self.control.writable)
+        self.mode_selector.setEnabled(bool(serving))
+        with QSignalBlocker(self.mode_selector):
+            self.mode_selector.setCurrentIndex(self.mode_selector.findData(self.control.mode.value))
         self.copy.setEnabled(bool(serving))
         self.listen.setText("停止本机服务" if active else "启动本机服务")
-        mode = "实机控制" if self.control.writable else "只读"
+        mode = self.mode_selector.currentText()
         self.entry_button.setText(f"Codex 接入 · {mode}" if serving else "Codex 接入")
         if serving:
             self.status_label.setText(f"http://127.0.0.1:{self.listener.port}/mcp  ·  {mode}")

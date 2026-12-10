@@ -78,7 +78,7 @@ from ..virtual_lab import is_virtual_resource
 from .snapshot_bridge import SnapshotBridge
 from .auto_readback import AutoReadback, window_readback_activity
 from .waveform import WaveformPlot
-from .widgets import CallTask, metric_card
+from .widgets import CallTask, NiDeviceCombo, metric_card
 
 
 def page_shell(title: str, subtitle: str) -> tuple[QWidget, QVBoxLayout]:
@@ -339,7 +339,6 @@ class BaseDeviceWindow(QMainWindow):
         self.thread_pool = QThreadPool.globalInstance()
         self._call_tasks: set[CallTask] = set()
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.setWindowTitle(f"{record.name} · 设备设置 · v{__version__}")
         self.resize(1180, 760)
         self.setMinimumSize(940, 620)
 
@@ -358,14 +357,17 @@ class BaseDeviceWindow(QMainWindow):
 
         kind = QLabel(record.kind.label)
         kind.setStyleSheet(f"color:{record.kind.accent}; font-weight:700;")
-        name = QLabel(record.name)
-        name.setObjectName("CardTitle")
-        name.setWordWrap(True)
+        self.name_label = QLabel()
+        self.name_label.setObjectName("CardTitle")
+        self.name_label.setWordWrap(True)
+        self.name_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.update_display_name(record)
         resource = QLabel(record.resource)
+        resource.setTextFormat(Qt.TextFormat.PlainText)
         resource.setObjectName("Muted")
         resource.setWordWrap(True)
         side.addWidget(kind)
-        side.addWidget(name)
+        side.addWidget(self.name_label)
         side.addWidget(resource)
         side.addSpacing(18)
 
@@ -418,6 +420,11 @@ class BaseDeviceWindow(QMainWindow):
 
     def _show_hardware_error(self, message: str) -> None:
         QMessageBox.warning(self, "仪器操作失败", message)
+
+    def update_display_name(self, record: DeviceRecord) -> None:
+        self.record = record
+        self.name_label.setText(record.name)
+        self.setWindowTitle(f"{record.name} · 设备设置 · v{__version__}")
 
     def _select_page(self, index: int) -> None:
         self.pages.setCurrentIndex(index)
@@ -547,6 +554,9 @@ class BaseDeviceWindow(QMainWindow):
             return
         if isinstance(control, QComboBox) and state.get("type") == "combo":
             saved_data = state.get("data")
+            if isinstance(control, NiDeviceCombo) and saved_data:
+                control.setCurrentIndex(control.index_for_saved_id(saved_data))
+                return
             index = -1
             if saved_data is not None:
                 index = next(
@@ -1650,7 +1660,7 @@ class DG4000Window(BaseDeviceWindow):
         )
         config, config_layout = panel("任务配置")
         form = QFormLayout()
-        self.ni_source = QComboBox()
+        self.ni_source = NiDeviceCombo()
         self.ni_source.currentTextChanged.connect(self.ni_source.setToolTip)
         ni_source_row = QWidget()
         ni_source_layout = QHBoxLayout(ni_source_row)
@@ -1837,7 +1847,7 @@ class DG4000Window(BaseDeviceWindow):
                 self.ni_source.addItem(
                     f"● {state} · {device.name} ({device.resource})", device.id
                 )
-            selected_index = self.ni_source.findData(selected_id)
+            selected_index = self.ni_source.index_for_saved_id(selected_id)
             if selected_index < 0 and self.connection_manager is not None:
                 selected_index = next(
                     (
@@ -1850,7 +1860,10 @@ class DG4000Window(BaseDeviceWindow):
             self.ni_source.setCurrentIndex(max(0, selected_index))
             self.ni_source.setEnabled(self.controller is None)
         else:
-            self.ni_source.addItem("请先在设备中心添加 NI 采集卡", None)
+            if selected_id:
+                self.ni_source.index_for_saved_id(selected_id)
+            else:
+                self.ni_source.addItem("请先在设备中心添加 NI 采集卡", None)
             self.ni_source.setEnabled(False)
         self.ni_source.blockSignals(False)
         self.ni_source.setToolTip(self.ni_source.currentText())

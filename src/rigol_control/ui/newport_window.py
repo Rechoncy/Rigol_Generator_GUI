@@ -24,7 +24,7 @@ from ..rotation_scan import RotationScanConfig, RotationScanController
 from ..virtual_lab import is_virtual_resource
 from .device_windows import BaseDeviceWindow, page_shell, panel
 from .rotation_table import RotationPointTableModel
-from .widgets import metric_card
+from .widgets import NiDeviceCombo, metric_card
 from .waveform import WaveformPlot
 
 
@@ -253,7 +253,7 @@ class NewportWindow(BaseDeviceWindow):
             form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
             forms.append(form)
             settings_tabs.addTab(fields, title)
-        self.ni_combo = QComboBox()
+        self.ni_combo = NiDeviceCombo()
         self.ni_combo.setProperty("skipDeviceParameterPersistence", True)
         for d in self.ni_devices:
             self.ni_combo.addItem(d.name, d.id)
@@ -400,11 +400,7 @@ class NewportWindow(BaseDeviceWindow):
     def _restore_custom_device_parameters(self, state):
         self._saved_ni_id = state.get("ni_device_id")
         if self._saved_ni_id:
-            index = self.ni_combo.findData(self._saved_ni_id)
-            if index < 0:
-                self.ni_combo.addItem("已删除的 NI 设备（请重新选择）", self._saved_ni_id)
-                index = self.ni_combo.count() - 1
-            self.ni_combo.setCurrentIndex(index)
+            self.ni_combo.setCurrentIndex(self.ni_combo.index_for_saved_id(self._saved_ni_id))
 
     def update_ni_devices(self, records):
         if self._busy():
@@ -421,11 +417,7 @@ class NewportWindow(BaseDeviceWindow):
             online = self.connection_manager.is_connected(d)
             self.ni_combo.addItem(f"{d.name} · {'已连接' if online else '未连接'}", d.id)
         if selected:
-            index = self.ni_combo.findData(selected)
-            if index < 0:
-                self.ni_combo.addItem("已删除的 NI 设备（请重新选择）", selected)
-                index = self.ni_combo.count() - 1
-            self.ni_combo.setCurrentIndex(index)
+            self.ni_combo.setCurrentIndex(self.ni_combo.index_for_saved_id(selected))
         self.ni_combo.blockSignals(False)
 
     def sync_connection_state(self):

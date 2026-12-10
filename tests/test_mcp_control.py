@@ -8,10 +8,10 @@ from unittest.mock import patch
 from rigol_control.connections import DeviceBusyError, DeviceConnectionManager
 from rigol_control.drivers.siglent_ssg import VIRTUAL_SSG_RESOURCE
 from rigol_control.drivers.vaunix_lms import VIRTUAL_VAUNIX_RESOURCE
-from rigol_control.mcp_control import LabControl
+from rigol_control.mcp_control import AccessMode, LabControl
 from rigol_control.mcp_scan import ScanSpec, Setting
 from rigol_control.models import DeviceKind, DeviceRecord
-from rigol_control.repository import DeviceRepository
+from rigol_control.repository import DeviceParameterRepository, DeviceRepository, DuplicateDeviceError
 from rigol_control.virtual_lab import VIRTUAL_DG_RESOURCE, VIRTUAL_DG2_RESOURCE, VIRTUAL_NI_RESOURCE
 
 
@@ -93,6 +93,111 @@ class McpControlTests(unittest.TestCase):
         self.manager.disconnect(self.b)
         self.assertEqual(self.control.status(self.b.name)["channels"]["2"]["state"], "stale")
 
+    def test_manage_same_model_records_by_id_and_preserve_data(self):
+        control = self.control
+        address = "USB0::0x1AB1::0x0641::DG4E-TEST::INSTR"
+        add_args = (DeviceKind.DG4000, self.b.name, address, "add", "USB VISA")
+        with self.assertRaises(PermissionError):
+            control.add_device(*add_args)
+        with self.assertRaises(PermissionError):
+            control.rename_device(self.b.id, "新名称", "rename")
+        with self.assertRaises(PermissionError):
+            control.delete_device(self.b.id, "delete")
+        control.set_access_mode(AccessMode.DEVICE_MANAGEMENT)
+        self.assertEqual(control.status()["mode"], "device_management")
+        with self.assertRaises(PermissionError):
+            control.set_output(self.b.id, 2, True, "no-output")
+        with self.assertRaises(PermissionError):
+            control.start_scan(self.spec(self.b), "no-scan")
+        added = control.add_device(*add_args)
+        record = self.repo.get(added["id"])
+        self.assertEqual(control.add_device(*add_args), added)
+        with self.assertRaises(DuplicateDeviceError):
+            control.add_device(DeviceKind.GENERIC_SCPI, "重复地址", address.lower(), "duplicate")
+        with self.assertRaisesRegex(ValueError, "唯一"):
+            control.rename_device(self.b.name, "泵浦", "ambiguous")
+        with self.assertRaises(ValueError):
+            control.rename_device(record.id, "  ", "blank")
+        params = DeviceParameterRepository(self.repo.data_dir)
+        params.save(record.id, kind="dg4000", parameters={"controls": {"amplitude": 200}})
+        log = self.repo.data_dir / "run_logs" / "test.csv"
+        log.parent.mkdir()
+        log.write_bytes(b"P0\n")
+        renamed = control.rename_device("id:" + record.id, "  泵浦 C  ", "rename")
+        self.assertEqual((renamed["id"], renamed["name"]), (record.id, "泵浦 C"))
+        stored = DeviceRepository(self.repo.data_dir).get(record.id)
+        self.assertEqual({**record.to_dict(), "name": "泵浦 C", "updated_at": stored.updated_at}, stored.to_dict())
+        self.assertFalse(control.rename_device("泵浦 C", "泵浦 C", "unchanged")["changed"])
+        with self.assertRaisesRegex(ValueError, "唯一"):
+            control.delete_device("泵浦 C", "not-an-id")
+        deleted = control.delete_device(record.id, "delete")
+        self.assertEqual(deleted["id"], record.id)
+        replacement = control.add_device(DeviceKind.DG4000, "泵浦 C", address, "replace")
+        self.assertNotEqual(replacement["id"], record.id)
+        self.assertEqual(control.delete_device(record.id, "delete"), deleted)
+        self.assertIsNotNone(self.repo.get(replacement["id"]))
+        self.assertIsNone(DeviceRepository(self.repo.data_dir).get(record.id))
+        self.assertEqual(self.repo.get(self.b.id), self.b)
+        self.assertTrue(self.manager.is_connected(self.b))
+        self.assertEqual(params.load(record.id)["controls"]["amplitude"], 200)
+        self.assertEqual(log.read_bytes(), b"P0\n")
+
+    def test_registry_change_rechecks_target_and_permission_on_admission(self):
+        control = self.control
+        control.set_access_mode(AccessMode.DEVICE_MANAGEMENT)
+        def swap(records, commit):
+            self.repo.save(self.b.updated(name="旧泵浦"))
+            self.repo.save(self.a.updated(name=self.b.name))
+            return commit()
+        control.admit = swap
+        with self.assertRaisesRegex(ValueError, "绑定已变化"):
+            control.rename_device(self.b.name, "新名称", "swap")
+        self.assertEqual(self.repo.get(self.a.id).name, self.b.name)
+        def downgrade(records, commit):
+            control.set_control_mode(False)
+            return commit()
+        control.admit = downgrade
+        with self.assertRaises(PermissionError):
+            control.rename_device(self.b.id, "新名称", "downgrade")
+        self.assertEqual(self.repo.get(self.b.id).name, "旧泵浦")
+
+    def test_supported_registrations_use_the_same_validation_as_the_device_center(self):
+        control = self.control
+        control.set_access_mode(AccessMode.DEVICE_MANAGEMENT)
+        for kind, address in ((DeviceKind.SIGLENT_SSG, "SIM::SIGLENT::SSG"),
+                              (DeviceKind.VAUNIX_LMS, VIRTUAL_VAUNIX_RESOURCE),
+                              (DeviceKind.NI_DAQ, "Dev2"), (DeviceKind.NEWPORT_SMC100, "COM3::1"),
+                              (DeviceKind.GENERIC_SCPI, "SIM::OTHER")):
+            with self.subTest(kind=kind):
+                result = control.add_device(kind, kind.label, address, kind.value)
+                self.assertFalse(control.status(result["id"])["device"]["connected"])
+                self.assertEqual(self.repo.get(result["id"]).kind, kind)
+        for resource in ("", "not-a-serial-port"):
+            with self.assertRaises(ValueError):
+                control.add_device(DeviceKind.NEWPORT_SMC100, "波片架", resource, "invalid-" + resource)
+
+    def test_delete_refuses_connected_leased_or_transitioning_and_recovers_from_disk_error(self):
+        self.control.set_control_mode(True)
+        with self.assertRaisesRegex(DeviceBusyError, "断开"):
+            self.control.delete_device(self.b.id, "online")
+        run = self.control.start_scan(self.spec(self.b), "start")
+        with self.assertRaises(DeviceBusyError):
+            self.control.delete_device(self.b.id, "busy")
+        self.assertEqual(self.manager.lease_owner(self.b.id), run["run_id"])
+        self.control.stop_scan(run["run_id"])
+        self.manager.disconnect(self.b)
+        with self.manager._connection_transition(self.b, "探测"):
+            with self.assertRaises(DeviceBusyError):
+                self.control.delete_device(self.b.id, "probing")
+        with patch.object(self.repo, "_write", side_effect=RuntimeError("disk full")):
+            with self.assertRaisesRegex(RuntimeError, "disk full"):
+                self.control.delete_device(self.b.id, "disk")
+        self.assertEqual(self.repo.get(self.b.id), self.b)
+        self.assertFalse(self.manager.active_transitions())
+        self.assertEqual(self.control.delete_device(self.b.id, "retry")["id"], self.b.id)
+        with self.assertRaises(DeviceBusyError):
+            self.manager.acquire_devices("stale-task", (self.b.id,))
+
     def test_name_reassigned_before_desktop_reservation(self):
         self.control.set_control_mode(True)
         def rename_before_admission(records, action):
@@ -165,6 +270,78 @@ class McpControlTests(unittest.TestCase):
 
 
 class McpTransportTests(unittest.TestCase):
+    def test_registry_edits_update_open_windows_without_probing_or_rebinding_an_axis(self):
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt6.QtCore import QEvent
+        from PyQt6.QtWidgets import QApplication
+        from rigol_control.app import create_application
+        from rigol_control.ui.main_window import DeviceCenterWindow
+
+        app = QApplication.instance() or create_application(["mcp-registry-test"])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(DeviceCenterWindow, "probe_all") as probe:
+            repo = DeviceRepository(tmp)
+            first = repo.save(DeviceRecord.create(kind=DeviceKind.DG4000, name="DG4162", resource=VIRTUAL_DG_RESOURCE))
+            home = DeviceCenterWindow(repo)
+            home.update_panel.automatic.setChecked(False)
+            home.open_mcp()
+            control = home.mcp_panel.control
+            home.open_linkage_tasks()
+            linkage = home.linkage_window
+            try:
+                control.set_access_mode(AccessMode.DEVICE_MANAGEMENT)
+                probe.reset_mock()
+                second = control.add_device(DeviceKind.DG4000, "DG4162", VIRTUAL_DG2_RESOURCE, "add")["id"]
+                axis = linkage.axis_editors[0]
+                self.assertEqual(axis.device.currentData(), first.id)
+                axis.device.setCurrentIndex(axis.device.findData(second))
+                axis.channel.setCurrentIndex(axis.channel.findData(2))
+                linkage._generate_table(show_message=False)
+                linkage.point_table.item(0, 1).setText("3.25")
+                first_card = home.cards[first.id]
+                home.open_device(second)
+                window = home.open_windows[second]
+                control.rename_device(second, "泵浦光", "rename")
+                self.assertIs(home.cards[first.id], first_card)
+                self.assertEqual(home.cards[second].name_label.text(), "泵浦光")
+                self.assertEqual(window.record.name, "泵浦光")
+                self.assertIn("泵浦光", window.windowTitle())
+                self.assertEqual(axis.device.currentData(), second)
+                self.assertIn("泵浦光", axis.device.currentText())
+                self.assertIn("泵浦光", linkage.point_table.horizontalHeaderItem(1).text())
+                self.assertEqual(linkage.point_table.item(0, 1).text(), "3.25")
+                ni = control.add_device(DeviceKind.NI_DAQ, "计数器", VIRTUAL_NI_RESOURCE, "ni")["id"]
+                other = control.add_device(DeviceKind.NI_DAQ, "备用计数器", "SIM::NI_DAQ::2", "ni-2")["id"]
+                window.ni_source.setCurrentIndex(window.ni_source.findData(ni))
+                linkage.ni_source.setCurrentIndex(linkage.ni_source.findData(ni))
+                control.delete_device(ni, "remove-ni")
+                self.assertEqual(window.ni_source.currentData(), ni)
+                self.assertIn("已删除", window.ni_source.currentText())
+                self.assertIsNone(linkage.ni_source.currentData())
+                with self.assertRaisesRegex(RuntimeError, "关闭"):
+                    control.delete_device(second, "still-open")
+                window.close()
+                app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                home.open_device(second)
+                reopened = home.open_windows[second]
+                self.assertEqual(reopened.ni_source.currentData(), ni)
+                self.assertIn("已删除", reopened.ni_source.currentText())
+                reopened.close()
+                app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                control.delete_device(other, "remove-ni-2")
+                control.delete_device(second, "remove")
+                self.assertNotIn(second, home.cards)
+                self.assertEqual(home.count_label.text(), "1 台设备")
+                self.assertIsNone(axis.device.currentData())
+                self.assertIn("缺失设备", linkage.point_table.horizontalHeaderItem(1).text())
+                self.assertFalse(linkage.generate_button.isEnabled())
+                self.assertEqual(repo.list(), [first])
+                probe.assert_not_called()
+            finally:
+                linkage.close()
+                home.close()
+                app.processEvents()
+
     def test_desktop_local_stop_after_listener_closed(self):
         import os
         from concurrent.futures import ThreadPoolExecutor
@@ -198,8 +375,8 @@ class McpTransportTests(unittest.TestCase):
                 panel.listener.start("temporary-test-credential", 0)
                 wait(lambda: panel.listener.server.started and not home.probe_tasks)
                 panel.refresh()
-                self.assertFalse(panel.write.isChecked())
-                panel.write.click()
+                self.assertEqual(panel.mode_selector.currentData(), "read_only")
+                panel.mode_selector.setCurrentIndex(panel.mode_selector.findData("control"))
                 self.assertTrue(panel.control.writable)
                 spec = ScanSpec.model_validate({"axes": [{"device": "探测光", "channel": 2,
                     "parameter": "frequency", "unit": "Hz", "start": 200, "step": 5, "count": 2}],

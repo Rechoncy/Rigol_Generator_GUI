@@ -6,6 +6,7 @@ from typing import Any
 from PyQt6.QtCore import QObject, QRunnable, Qt, pyqtSignal
 from PyQt6.QtGui import QMouseEvent
 from PyQt6.QtWidgets import (
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -17,6 +18,15 @@ from PyQt6.QtWidgets import (
 
 from ..models import DeviceKind, DeviceRecord
 from ..services import DeviceProbeService, ProbeResult, ProbeState
+
+
+class NiDeviceCombo(QComboBox):
+    def index_for_saved_id(self, device_id):
+        index = self.findData(device_id)
+        if index < 0 and device_id:
+            self.addItem("已删除的 NI 设备（请重新选择）", device_id)
+            index = self.count() - 1
+        return index
 
 
 class DeviceCard(QFrame):
@@ -52,18 +62,21 @@ class DeviceCard(QFrame):
         heading.addWidget(self.status)
         layout.addLayout(heading)
 
-        title = QLabel(record.name)
-        title.setObjectName("CardTitle")
-        title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(title)
+        self.name_label = QLabel(record.name)
+        self.name_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.name_label.setObjectName("CardTitle")
+        self.name_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.name_label)
 
         resource = QLabel(record.resource)
+        resource.setTextFormat(Qt.TextFormat.PlainText)
         resource.setObjectName("Muted")
         resource.setToolTip(record.resource)
         resource.setWordWrap(True)
         layout.addWidget(resource)
 
         detail = QLabel(record.connection or self._default_connection(record.kind))
+        detail.setTextFormat(Qt.TextFormat.PlainText)
         detail.setObjectName("Muted")
         layout.addWidget(detail)
         layout.addStretch()

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from threading import Event
 from typing import Any
 
-from PyQt6.QtCore import QThreadPool, Qt, pyqtSignal
+from PyQt6.QtCore import QSignalBlocker, QThreadPool, Qt, pyqtSignal
 from PyQt6.QtGui import QCloseEvent
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -95,15 +95,13 @@ class LinkageAxisEditor(QFrame):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("AxisEditor")
-        self._generators = {record.id: record for record in generators}
         self._active_unit = axis.unit_key if axis else "kHz"
         layout = QGridLayout(self)
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setHorizontalSpacing(8)
 
         self.device = QComboBox()
-        for record in generators:
-            self.device.addItem(f"{record.name} · {record.kind.label} ({record.resource})", record.id)
+        self.set_generators(generators, keep_selection=False)
         self.channel = QComboBox()
         self.parameter = QComboBox()
         self.unit = QComboBox()
@@ -166,6 +164,16 @@ class LinkageAxisEditor(QFrame):
             self.step.setValue(axis.step)
             self.count.setValue(axis.count)
 
+    def set_generators(self, generators: list[DeviceRecord], *, keep_selection: bool = True) -> None:
+        selected = self.device.currentData()
+        self._generators = {record.id: record for record in generators}
+        with QSignalBlocker(self.device):
+            self.device.clear()
+            for record in generators:
+                self.device.addItem(f"{record.name} · {record.kind.label} ({record.resource})", record.id)
+            if keep_selection:
+                self.device.setCurrentIndex(self.device.findData(selected))
+
     def _device_changed(self) -> None:
         record = self._generators.get(str(self.device.currentData() or ""))
         old_parameter = self.parameter.currentData()
@@ -200,6 +208,8 @@ class LinkageAxisEditor(QFrame):
         self.changed.emit()
 
     def model(self) -> LinkageAxis:
+        if not self.device.currentData():
+            raise ValueError("请为扫描轴选择信号源")
         return LinkageAxis(
             device_id=str(self.device.currentData() or ""),
             parameter=self.parameter.currentData(),
@@ -269,11 +279,11 @@ class LinkageTaskWindow(QMainWindow):
         self.repository = repository
         self.connection_manager = connection_manager
         self.task_repository = task_repository or LinkageTaskRepository(repository.data_dir)
-        self.devices = repository.list()
-        self.generators = [item for item in self.devices if item.kind in {
+        devices = repository.list()
+        self.generators = [item for item in devices if item.kind in {
             DeviceKind.DG4000, DeviceKind.VAUNIX_LMS, DeviceKind.SIGLENT_SSG,
         }]
-        self.ni_devices = [item for item in self.devices if item.kind is DeviceKind.NI_DAQ]
+        self.ni_devices = [item for item in devices if item.kind is DeviceKind.NI_DAQ]
         self.axis_editors: list[LinkageAxisEditor] = []
         self._table_axes: tuple[LinkageAxis, ...] = ()
         self._table_mode: ScanMode | None = None
@@ -347,6 +357,40 @@ class LinkageTaskWindow(QMainWindow):
         else:
             self._configuration_changed()
 
+    def is_connecting_device(self, device_id: str) -> bool:
+        return self._connect_task is not None and (
+            self.ni_source.currentData() == device_id or
+            any(editor.device.currentData() == device_id for editor in self.axis_editors))
+
+    def registry_changed(self, change: str, record: DeviceRecord) -> None:
+        if record.kind not in (DeviceKind.NI_DAQ, DeviceKind.DG4000, DeviceKind.VAUNIX_LMS, DeviceKind.SIGLENT_SSG):
+            return
+        devices = self.ni_devices if record.kind is DeviceKind.NI_DAQ else self.generators
+        if change == "add":
+            devices.append(record)
+        elif change == "delete":
+            devices[:] = [item for item in devices if item.id != record.id]
+        else:
+            # An open editor keeps its original kind/address binding for preflight.
+            devices[:] = [replace(item, name=record.name) if item.id == record.id else item for item in devices]
+            if row := self._runtime_rows.get(record.id):
+                row.name.setText(record.name)
+        editing = self.add_axis_button.isEnabled()
+        if record.kind is DeviceKind.NI_DAQ:
+            selected = self.ni_source.currentData()
+            with QSignalBlocker(self.ni_source):
+                self.ni_source.clear()
+                self._populate_ni_sources()
+                self.ni_source.setCurrentIndex(self.ni_source.findData(selected))
+            self.ni_source.setEnabled(editing and bool(devices))
+        else:
+            for editor in self.axis_editors:
+                editor.set_generators(self.generators)
+            if self._table_axes:
+                self.point_table.setHorizontalHeaderLabels(self._point_headers(self._table_axes))
+            if editing:
+                self._configuration_changed()
+
     def _task_panel(self) -> QFrame:
         frame, layout = _panel("任务与触发源")
         task_row = QHBoxLayout()
@@ -381,10 +425,8 @@ class LinkageTaskWindow(QMainWindow):
         form = QFormLayout()
         self.task_name = QLineEdit("跨设备扫描 1")
         self.ni_source = QComboBox()
-        for record in self.ni_devices:
-            self.ni_source.addItem(f"{record.name} ({record.resource})", record.id)
+        self._populate_ni_sources()
         if not self.ni_devices:
-            self.ni_source.addItem("请先添加 NI 采集卡", None)
             self.ni_source.setEnabled(False)
         self.counter = QComboBox()
         for index in range(4):
@@ -638,9 +680,13 @@ class LinkageTaskWindow(QMainWindow):
         if show_message:
             self.statusBar().showMessage(f"已生成 {len(points)} 个跨设备联合点", 5000)
 
-    def _fill_point_table(
-        self, axes: tuple[LinkageAxis, ...], points: tuple[LinkagePoint, ...]
-    ) -> None:
+    def _populate_ni_sources(self):
+        for record in self.ni_devices:
+            self.ni_source.addItem(f"{record.name} ({record.resource})", record.id)
+        if not self.ni_devices:
+            self.ni_source.addItem("请先添加 NI 采集卡", None)
+
+    def _point_headers(self, axes: tuple[LinkageAxis, ...]) -> list[str]:
         names = {item.id: item.name for item in self.generators}
         headers = ["序号"]
         for axis in axes:
@@ -650,6 +696,12 @@ class LinkageTaskWindow(QMainWindow):
                 f"{axis.parameter.short_label} ({symbol})"
             )
         headers.append("说明")
+        return headers
+
+    def _fill_point_table(
+        self, axes: tuple[LinkageAxis, ...], points: tuple[LinkagePoint, ...]
+    ) -> None:
+        headers = self._point_headers(axes)
         self.point_table.setColumnCount(len(headers))
         self.point_table.setHorizontalHeaderLabels(headers)
         self.point_table.setRowCount(len(points))

@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
+from enum import Enum
 from math import isclose
 from threading import Event, RLock
 from uuid import uuid4
@@ -13,11 +14,17 @@ from .drivers.siglent_ssg import SiglentSsgDriver, capabilities as ssg_capabilit
 from .mcp_devices import DeviceDirectory
 from .mcp_scan import ScanPlan, axis_for, software_writer
 from .linkage import generate_linkage_points
-from .models import DeviceKind
+from .models import DeviceKind, DeviceRecord
 from .scan import ScanMode
 
 
 SOURCES = (DeviceKind.DG4000, DeviceKind.SIGLENT_SSG, DeviceKind.VAUNIX_LMS)
+
+
+class AccessMode(str, Enum):
+    READ_ONLY = "read_only"
+    DEVICE_MANAGEMENT = "device_management"
+    CONTROL = "control"
 
 
 @dataclass
@@ -43,29 +50,42 @@ class Run:
 
 
 class LabControl:
-    def __init__(self, repository, manager, *, admit=None):
+    def __init__(self, repository, manager, *, admit=None, registry_guard=None, registry_changed=None):
         self.directory = DeviceDirectory(repository, manager)
         self.manager = manager
         # In the desktop app admission runs on the GUI thread alongside manual
         # commands, imports and update handoffs. I/O always stays on the caller.
         self.admit = admit or (lambda records, action: action())
+        self.registry_guard = registry_guard
+        self.registry_changed = registry_changed
         self._lock = RLock()
-        self._writable = False
+        self._mode = AccessMode.READ_ONLY
         self._run: Run | None = None
         self._requests = OrderedDict()
 
     @property
-    def writable(self):
+    def mode(self):
         with self._lock:
-            return self._writable
+            return self._mode
+
+    @property
+    def writable(self):
+        return self.mode is AccessMode.CONTROL
+
+    def set_access_mode(self, mode):
+        with self._lock:
+            self._mode = AccessMode(mode)
 
     def set_control_mode(self, enabled: bool):
-        with self._lock:
-            self._writable = enabled
+        self.set_access_mode(AccessMode.CONTROL if enabled else AccessMode.READ_ONLY)
 
     def _require_write(self):
         if not self.writable:
-            raise PermissionError("当前为只读模式。实机控制只能在设备中心的“Codex 接入”中开启。")
+            raise PermissionError("实机控制需要在设备中心的“Codex 接入”中选择“实机控制”。")
+
+    def _require_registry_write(self):
+        if self.mode is AccessMode.READ_ONLY:
+            raise PermissionError("当前为只读模式。请在设备中心的“Codex 接入”中选择“设备管理”。")
 
     def _resolve(self, device):
         return self.directory.resolve(device, self.directory.repository.list())
@@ -99,7 +119,7 @@ class LabControl:
     def status(self, device=None):
         with self._lock:
             run = self._run
-        result = {"mode": "control" if self.writable else "read_only",
+        result = {"mode": self.mode.value,
                   "scan": run.status() if run else None}
         if device is not None:
             record = self._resolve(device)
@@ -131,11 +151,14 @@ class LabControl:
                 self.manager.acquire_devices(owner, tuple(r.id for r in records))
         self.admit(records, reserve)
 
-    def _once(self, request_id, signature, action):
+    def _once(self, request_id, signature, action, *, registry=False):
         # Only an explicitly new request may attempt a write again after an
         # unknown result. Concurrent duplicate calls never enter the driver.
         with self._lock:
-            self._require_write()
+            if registry:
+                self._require_registry_write()
+            else:
+                self._require_write()
             if request_id in self._requests:
                 key, result, error = self._requests[request_id]
                 if key != signature:
@@ -163,6 +186,58 @@ class LabControl:
                         if key != request_id and (result is not None or error is not None):
                             del self._requests[key]
                             break
+
+    def _change_registry(self, request_id, signature, reference, change):
+        def submit():
+            expected = self._resolve(reference) if reference is not None else None
+
+            def commit():
+                with self._lock:
+                    self._require_registry_write()
+                    current = None
+                    if expected is not None:
+                        current = self._resolve(reference)
+                        if (expected.id, expected.kind, expected.resource) != (current.id, current.kind, current.resource):
+                            raise ValueError("设备绑定已变化，请重新核对设备 ID 和资源地址")
+                        if self.registry_guard:
+                            self.registry_guard(signature[0], current)
+                    record, changed = change(current)
+                    if changed and self.registry_changed:
+                        self.registry_changed(signature[0], record)
+                    return {"id": record.id, "name": record.name, "kind": record.kind.value,
+                            "resource": record.resource, "changed": changed}
+
+            return self.admit((), commit)
+
+        return self._once(request_id, signature, submit, registry=True)
+
+    def add_device(self, kind, name, resource, request_id, connection=""):
+        def add(_current):
+            record = DeviceRecord.create(kind=DeviceKind(kind), name=name, resource=resource, connection=connection)
+            return self.directory.repository.save(record), True
+
+        return self._change_registry(request_id, ("add", kind, name, resource, connection), None, add)
+
+    def rename_device(self, device, new_name, request_id):
+        def rename(current):
+            name = new_name.strip()
+            if name == current.name:
+                return current, False
+            return self.directory.repository.save(current.updated(name=name)), True
+
+        return self._change_registry(request_id, ("rename", device, new_name), device, rename)
+
+    def delete_device(self, device_id, request_id):
+        key = device_id.strip()
+        reference = key if key.casefold().startswith("id:") else f"id:{key}"
+
+        def delete(current):
+            with self.manager.removing_offline_record(current):
+                if not self.directory.repository.delete(current.id):
+                    raise ValueError("设备记录已被删除，请重新核对设备列表")
+            return current, True
+
+        return self._change_registry(request_id, ("delete", reference), reference, delete)
 
     def _driver(self, record):
         if record.kind is DeviceKind.DG4000:

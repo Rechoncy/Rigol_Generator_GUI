@@ -11,7 +11,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from rigol_control.connections import DeviceConnectionManager
-from rigol_control.mcp_control import LabControl
+from rigol_control.mcp_control import AccessMode, LabControl
 from rigol_control.mcp_service import McpListener
 from rigol_control.models import DeviceKind, DeviceRecord
 from rigol_control.repository import DeviceRepository
@@ -34,7 +34,8 @@ async def _client(listener, token, control, first, second, ni):
                 await session.initialize()
                 names = {t.name for t in (await session.list_tools()).tools}
                 assert {"get_guide", "list_devices", "get_status", "get_capabilities", "preview_scan",
-                        "start_scan", "stop_scan", "set_parameters", "set_output", "read_output"} <= names
+                        "start_scan", "stop_scan", "set_parameters", "set_output", "read_output",
+                        "add_device", "rename_device", "delete_device"} <= names
                 guide = await session.call_tool("get_guide", {})
                 assert not guide.isError and "同型号" in guide.content[0].text
                 resource = await session.read_resource("lab://guide/mcp")
@@ -43,6 +44,23 @@ async def _client(listener, token, control, first, second, ni):
                 assert not rows.isError and first.id in str(rows.content) and second.id in str(rows.content)
                 args = {"device": second.name, "channel": 2, "enabled": True, "request_id": "test-output"}
                 assert (await session.call_tool("set_output", args)).isError
+                registration = {"kind": "dg4000", "name": "备用光源", "resource": "SIM::DG4000::spare",
+                                "request_id": "register-spare"}
+                assert (await session.call_tool("add_device", registration)).isError
+                control.set_access_mode(AccessMode.DEVICE_MANAGEMENT)
+                added = await session.call_tool("add_device", registration)
+                assert not added.isError, str(added.content)
+                spare_id = added.structuredContent["id"]
+                rename = {"device": "备用光源", "new_name": "备用泵浦", "request_id": "rename-spare"}
+                renamed = await session.call_tool("rename_device", rename)
+                assert not renamed.isError and renamed.structuredContent["id"] == spare_id
+                assert (await session.call_tool("rename_device", rename)).structuredContent == renamed.structuredContent
+                listed = await session.call_tool("list_devices", {"query": "备用泵浦"})
+                assert spare_id in str(listed.content)
+                assert (await session.call_tool("set_output", args)).isError
+                deleted = await session.call_tool("delete_device", {"device_id": spare_id, "request_id": "remove-spare"})
+                assert not deleted.isError and deleted.structuredContent["id"] == spare_id
+                assert spare_id not in str((await session.call_tool("list_devices", {})).content)
                 control.set_control_mode(True)
                 result = await session.call_tool("set_output", args)
                 assert not result.isError, str(result.content)
@@ -75,7 +93,7 @@ async def _client(listener, token, control, first, second, ni):
                     stopped = await session.call_tool("stop_scan", {"run_id": run_id})
                     assert not stopped.isError and not stopped.structuredContent["devices_reserved"], str(stopped.content)
                 return {"authenticated": True, "read_only_enforced": True, "tools": sorted(names),
-                        "selected_by_name": True, "channel_2_verified": True, "ni_scan_stopped": True}
+                        "registry_crud": True, "selected_by_name": True, "channel_2_verified": True, "ni_scan_stopped": True}
 
 
 def run():

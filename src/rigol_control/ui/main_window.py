@@ -180,15 +180,7 @@ class DeviceCenterWindow(QMainWindow):
         self.card_widgets.clear()
 
         for record in records:
-            card = DeviceCard(record)
-            card.opened.connect(self.open_device)
-            card.edited.connect(self.edit_device)
-            card.deleted.connect(self.delete_device)
-            card.connection_requested.connect(self.connect_device)
-            card.disconnection_requested.connect(self.disconnect_device)
-            card.set_connection_state(self.connection_manager.is_connected(record))
-            self.cards[record.id] = card
-            self.card_widgets.append(card)
+            self.card_widgets.append(self._create_device_card(record))
         add_card = AddDeviceCard()
         add_card.clicked.connect(self.add_device)
         self.card_widgets.append(add_card)
@@ -199,6 +191,58 @@ class DeviceCenterWindow(QMainWindow):
         self._sync_open_windows(records)
         if records and probe:
             self.probe_all()
+
+    def _create_device_card(self, record: DeviceRecord) -> DeviceCard:
+        card = DeviceCard(record)
+        card.opened.connect(self.open_device)
+        card.edited.connect(self.edit_device)
+        card.deleted.connect(self.delete_device)
+        card.connection_requested.connect(self.connect_device)
+        card.disconnection_requested.connect(self.disconnect_device)
+        card.set_connection_state(self.connection_manager.is_connected(record))
+        self.cards[record.id] = card
+        return card
+
+    def check_registry_change(self, change: str, record: DeviceRecord) -> None:
+        for dialog in self.findChildren(DeviceDialog):
+            if dialog.isVisible() and dialog.record and dialog.record.id == record.id:
+                raise RuntimeError(f"正在编辑“{record.name}”，请先保存或关闭编辑窗口")
+        if change == "delete":
+            if record.id in self.open_windows:
+                raise RuntimeError(f"请先关闭“{record.name}”的设备设置窗口再删除")
+            if (record.id in self.connection_tasks or record.id in self.probe_tasks
+                    or record.id in self._pending_connections):
+                raise RuntimeError("设备正在探测或连接，请等待操作结束后再删除")
+            if self.linkage_window and self.linkage_window.is_connecting_device(record.id):
+                raise RuntimeError("跨设备任务正在连接此设备，请等待操作结束后再删除")
+
+    def apply_registry_change(self, change: str, record: DeviceRecord) -> None:
+        if change == "delete":
+            card = self.cards.pop(record.id, None)
+            if card is not None:
+                self.card_widgets.remove(card)
+                self.grid.removeWidget(card)
+                card.hide()
+                card.deleteLater()
+        elif record.id not in self.cards:
+            self.card_widgets.insert(-1, self._create_device_card(record))
+        else:
+            card = self.cards[record.id]
+            card.record = record
+            card.name_label.setText(record.name)
+            if window := self.open_windows.get(record.id):
+                window.update_display_name(record)
+        self.count_label.setText(f"{len(self.cards)} 台设备")
+        if self.grid.count() != len(self.card_widgets) or change == "delete":
+            self._last_columns = 0
+            self._layout_cards()
+        if record.kind is DeviceKind.NI_DAQ:
+            records = [card.record for card in self.cards.values()]
+            for window in self.open_windows.values():
+                if update := getattr(window, "update_ni_devices", None):
+                    update(records)
+        if self.linkage_window:
+            self.linkage_window.registry_changed(change, record)
 
     def _flush_device_parameters(self) -> None:
         # Read live controls instead of relying on the 500 ms autosave timer.

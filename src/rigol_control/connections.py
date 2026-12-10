@@ -591,14 +591,29 @@ class DeviceConnectionManager:
     def forget(self, record: DeviceRecord) -> None:
         with self._connection_transition(record, "删除"):
             self._disconnect_record(record)
-            with self._lock:
-                self._sessions.pop(record.id, None)
-                self._resources.pop(record.id, None)
-                self._vaunix_devices.pop(record.id, None)
-                self._vaunix_resources.pop(record.id, None)
-                self._newport_devices.pop(record.id, None)
-                for channel in (1, 2):
-                    self._output_readings.pop((record.id, channel), None)
+            self._discard_record(record.id)
+
+    @contextmanager
+    def removing_offline_record(self, record: DeviceRecord):
+        """Keep connect, probe and scan admission out until the registry write commits."""
+        with self._connection_transition(record, "删除"):
+            if self.is_connected(record):
+                raise DeviceBusyError(f"设备“{record.name}”仍已连接，请先在设备中心断开再删除")
+            yield
+            self._discard_record(record.id)
+
+    def _discard_record(self, device_id: str) -> None:
+        with self._lock:
+            self._sessions.pop(device_id, None)
+            self._resources.pop(device_id, None)
+            self._vaunix_devices.pop(device_id, None)
+            self._vaunix_resources.pop(device_id, None)
+            self._newport_devices.pop(device_id, None)
+            self._identities.pop(device_id, None)
+            # Retain the offline identity so stale callers cannot reserve this
+            # ID as an unknown device or bypass a physical-resource transition.
+            for channel in (1, 2):
+                self._output_readings.pop((device_id, channel), None)
 
     def close_all(self) -> None:
         with self._lock:

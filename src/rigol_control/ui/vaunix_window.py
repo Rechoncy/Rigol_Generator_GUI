@@ -63,7 +63,7 @@ from .device_windows import (
 )
 from .snapshot_bridge import SnapshotBridge
 from .auto_readback import AutoReadback, window_readback_activity
-from .widgets import CallTask
+from .widgets import CallTask, NiDeviceCombo
 
 
 class VaunixTriggerBridge(SnapshotBridge):
@@ -618,7 +618,7 @@ class VaunixLmsWindow(BaseDeviceWindow):
         upper = QHBoxLayout()
         config, config_layout = panel("NI 触发源")
         form = QFormLayout()
-        self.trigger_ni = QComboBox()
+        self.trigger_ni = NiDeviceCombo()
         self.trigger_counter = QComboBox()
         for index in range(4):
             self.trigger_counter.addItem(f"ctr{index}", f"ctr{index}")
@@ -1249,7 +1249,7 @@ class VaunixLmsWindow(BaseDeviceWindow):
                 f"● {'已连接' if connected else '未连接'} · {device.name} ({device.resource})",
                 device.id,
             )
-        index = self.trigger_ni.findData(selected)
+        index = self.trigger_ni.index_for_saved_id(selected)
         self.trigger_ni.setCurrentIndex(max(0, index))
         self.trigger_ni.setEnabled(bool(self.ni_devices) and self.controller is None)
         self.trigger_ni.blockSignals(False)

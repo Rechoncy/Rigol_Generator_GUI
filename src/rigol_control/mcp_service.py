@@ -17,6 +17,7 @@ from starlette.responses import PlainTextResponse
 import uvicorn
 
 from .mcp_scan import Channel, DeviceRef, ScanSpec, Setting
+from .models import DeviceKind
 from .runtime import bundle_root, is_frozen
 
 
@@ -27,6 +28,7 @@ GUIDES = {"mcp": "MCP_CN.md", "devices": "USER_MANUAL_CN.md", "ssg": "SIGLENT_SS
 Topic = Literal["mcp", "devices", "ssg", "newport", "triggers"]
 RequestID = Annotated[str, Field(min_length=1, max_length=128,
                                  description="每次新操作的唯一 ID；同一操作结果未知时保留此 ID")]
+DisplayName = Annotated[str, Field(min_length=1, max_length=512, description="设备中心自定义显示名称")]
 Result = dict[str, Any]
 
 
@@ -68,6 +70,7 @@ def create_mcp(control, port):
     host = f"127.0.0.1:{port}"
     app = FastMCP("Lab Control Center", instructions=(
         "先调用 get_guide 和 list_devices，核对自定义名称、资源地址和设备 ID。用 id:<ID> 定位同型号设备。"
+        "设备管理模式允许添加、改名、按 ID 删除离线登记。添加需要用户提供或核实的资源地址。"
         "get_status 是缓存，read_output 才会回读。先 preview_scan，再用同一组设备 ID 启动。"
         "任何未确认下发先核对状态，不要用新的 request_id 重发。"),
         host="127.0.0.1", port=port, stateless_http=True, json_response=True, log_level="WARNING",
@@ -88,6 +91,23 @@ def create_mcp(control, port):
     async def list_devices(query: str = "") -> list[Result]:
         """按自定义名称、型号、设备 ID、序列号或资源地址搜索已保存设备，包含离线项。"""
         return await asyncio.to_thread(control.directory.search, query)
+
+    @app.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
+    async def add_device(kind: DeviceKind, name: DisplayName, resource: str, request_id: RequestID,
+                         connection: str = "") -> Result:
+        """在设备中心登记仪器，返回新 ID。resource 填确切地址或 NI 设备名，connection 为可选显示说明。仅保存记录。"""
+        return await asyncio.to_thread(control.add_device, kind, name, resource, request_id, connection)
+
+    @app.tool(annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=False))
+    async def rename_device(device: DeviceRef, new_name: DisplayName, request_id: RequestID) -> Result:
+        """修改软件内的仪器显示名称，保留设备 ID、参数和会话。同型号或同名时使用 id:<ID>。"""
+        return await asyncio.to_thread(control.rename_device, device, new_name, request_id)
+
+    @app.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False))
+    async def delete_device(device_id: Annotated[str, Field(min_length=1, description="list_devices 返回的稳定设备 ID")],
+                            request_id: RequestID) -> Result:
+        """按 ID 移除一条已断开且空闲的仪器登记。保留历史参数、任务和运行日志。"""
+        return await asyncio.to_thread(control.delete_device, device_id, request_id)
 
     @app.tool(annotations=readonly)
     async def get_capabilities(device: DeviceRef) -> Result:
