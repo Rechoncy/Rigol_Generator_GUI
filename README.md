@@ -4,7 +4,7 @@
 
 **Windows 发行包**提供安装 EXE、便携 ZIP 和独立 EXE。三者均内置 Python、Qt、MCP、仪器 Python 接口与 Vaunix x64 SDK DLL。[下载最新正式版](https://github.com/Rechoncy/Rigol_Generator_GUI/releases/latest) · [v0.7.33 发行说明](release/NOTES-0.7.33.md)
 
-v0.7.34 源码将六类设备的设置页、联动扫描、采集数据、配置备份和更新接入 MCP。多台 DG4162 可按自定义名称和序列号选定设备 ID。Codex 可以读取面板、配置实验并核对结果。实验电脑可选择只读、设备管理或实机控制权限。[MCP 使用指南](docs/MCP_CN.md) · [v0.7.34 变更说明](release/NOTES-0.7.34.md)
+v0.7.35 源码支持 Codex 读取可见波形和设备卡片的连接详情、核对扫描点表选中行，或按请求 ID 取回指定仪器的 SCPI 回复。多台 DG4162 可按自定义名称和序列号选定设备 ID。实验电脑可选择只读、设备管理或实机控制权限。[MCP 使用指南](docs/MCP_CN.md) · [v0.7.35 变更说明](release/NOTES-0.7.35.md)
 
 当前跨设备联动支持 **RIGOL DG4000、Vaunix LMS/BLX 和 SIGLENT SSG**。三类源都可参与同步联动和笛卡尔组合，联合点表可手工编辑并保存。DG 保留双通道五类参数和 Vpp/mVpp；Vaunix、SSG 使用单射频输出的频率和明确的绝对功率 dBm，功率步长为 dB，不能把旧 DG 电压幅度改解释为 dBm。
 

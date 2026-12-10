@@ -73,7 +73,8 @@ def create_mcp(control, port):
         "设备管理模式允许添加、改名、按 ID 删除离线登记。添加需要用户提供或核实的资源地址。"
         "get_status 是缓存，read_output 才会回读。先 preview_scan，再用同一组设备 ID 启动。"
         "全功能设备操作使用 open_control_panel、inspect_panel 和 use_panel_control，随后核对面板和实际回读。"
-        "NI 原始数据用 read_analog_samples，Newport 状态用 read_motion_state。"
+        "NI 原始数据用 read_analog_samples，可见波形用 read_panel_data，Newport 状态用 read_motion_state。"
+        "send_scpi 后用 get_panel_request 按请求 ID 读取 scpi.state 及回复或错误。"
         "任何未确认下发先核对状态，不要用新的 request_id 重发。"),
         host="127.0.0.1", port=port, stateless_http=True, json_response=True, log_level="WARNING",
         transport_security=TransportSecuritySettings(allowed_hosts=[host], allowed_origins=[f"http://{host}"]))

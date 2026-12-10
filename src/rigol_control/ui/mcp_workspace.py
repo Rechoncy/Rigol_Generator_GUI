@@ -87,7 +87,8 @@ class DesktopWorkspace:
                           preparing_update=home.installation_controller.preparing,
                           connections_pending=list(set(home.connection_tasks) | home._pending_connections),
                           probes_pending=list(home.probe_tasks),
-                          devices=[{"id": key, "status": card.status.text()} for key, card in home.cards.items()])
+                          devices=[{"id": key, "name": card.record.name, "status": card.status.text(),
+                                    "detail": card.status.toolTip()} for key, card in home.cards.items()])
         if window is not None:
             if isinstance(window, QMainWindow):
                 result["message"] = window.statusBar().currentMessage()
@@ -189,11 +190,17 @@ class DesktopWorkspace:
                     "state": snap.state.value, "total_samples": snap.total_samples, "stream_path": snap.stream_path}
         return self.gui((), read, observe=True)
 
-    def receipt(self, request_id):
+    def receipt(self, request_id, offset=0, limit=2000):
         def read():
             if request_id not in self.actions:
                 raise ValueError("找不到该面板请求，请核对 request_id 和设备中心会话")
-            return dict(self.actions[request_id])
+            result = dict(self.actions[request_id])
+            if "scpi" in result:
+                scpi = result["scpi"] = dict(result["scpi"])
+                if "reply" in scpi:
+                    reply = scpi["reply"]
+                    scpi.update(reply=reply[offset:offset + limit], reply_length=len(reply), offset=offset)
+            return result
         return self.gui((), read, observe=True)
 
     def _submit(self, target, request_id, signature, operation, *, dialog=False, check_idle=False):
@@ -209,7 +216,8 @@ class DesktopWorkspace:
                     raise ValueError("该面板请求已有回执，请使用 get_panel_request 查看结果")
                 if len(self.actions) >= 256:
                     completed = next((key for key, entry in self.actions.items()
-                                      if entry["delivery"] in ("dispatched", "failed")), None)
+                                      if entry["delivery"] in ("dispatched", "failed")
+                                      and entry.get("scpi", {}).get("state") != "pending"), None)
                     if completed is None:
                         raise RuntimeError("面板请求队列已满，请等待现有请求完成")
                     del self.actions[completed]
@@ -279,10 +287,27 @@ class DesktopWorkspace:
                 if window.pages.widget(i).isAncestorOf(field):
                     window._select_page(i)
                     break
-            if not window.console_execute.isEnabled() or getattr(window, "_call_tasks", ()):
+            if (not window.console_execute.isEnabled() or getattr(window, "_call_tasks", ())
+                    or getattr(window, "_busy", False)):
                 raise RuntimeError("请等待该仪器的当前操作完成")
             field.setText(command)
-            window.console_execute.click()
+            result = {"command": command, "state": "pending"}
+            self.actions[request_id]["scpi"] = result
+
+            def completed(reply):
+                result.update(state="completed", reply=reply)
+
+            def failed(message):
+                result.update(state="error", error=message)
+                if record.kind is not DeviceKind.SIGLENT_SSG:
+                    log.appendPlainText(f"> {command}\n错误：{message}")
+                    window.statusBar().showMessage(message, 20000)
+
+            try:
+                window._execute_scpi(command, on_success=completed, on_error=failed)
+            except Exception as exc:
+                failed(str(exc))
+                raise
             return {"log_ref": reference(log)}
         return self._submit(target, request_id, ("scpi", command), send)
 

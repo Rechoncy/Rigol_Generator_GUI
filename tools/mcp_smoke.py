@@ -128,6 +128,10 @@ async def _check_panel(session, device_id):
                                operation="click", request_id="view-virtual-ai"))
     view = await call("inspect_panel", target=target, search="ai_start")
     assert any(c["key"] == "ai_start" and c["enabled"] for c in view["controls"]), view
+    view = await call("inspect_panel", target=target, search="waveform")
+    plot = next(c for c in view["controls"] if c["kind"] == "waveform")
+    trace = await call("read_panel_data", target=target, ref=plot["ref"], offset=0, limit=2)
+    assert trace["sample_count"] == 0 and trace["samples"] == [], trace
     await delivered(await call("open_control_panel", target=target, action="close", request_id="close-virtual-ni"))
 
 

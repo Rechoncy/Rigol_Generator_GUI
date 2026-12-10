@@ -88,15 +88,18 @@ DG 支持 CH1、CH2 的频率和幅度。峰峰值用 Vpp 或 mVpp，有效值�
 
 每个面板报告当前型号、连接、占用和选件条件下实际可用的控件。选择「只读」可查看已打开的当前页、点表、任务状态及已有采样，或直接回读已连接且空闲的仪器。打开窗口、翻页、设置字段、探测和运行任务使用「实机控制」。本机设置的接入权限和令牌始终由实验电脑上的用户管理。
 
-SCPI 控制台支持带参数的查询，例如 `:SOUR1:VOLT? MAX`。鼎阳诊断一次接受一条命令。DG 和通用控制台支持仪器接受的复合命令，回执指向的日志会显示仪器返回的响应。
+SCPI 控制台支持带参数的查询，例如 `:SOUR1:VOLT? MAX`。鼎阳诊断一次接受一条命令。DG 和通用控制台支持仪器接受的复合命令。v0.7.35 起，通过 `send_scpi` 发送后，用原 `request_id` 调用 `get_panel_request`。即使窗口切页或关闭，也能从同一次设备中心会话的近期回执取回这条命令的结果。
+
+- `scpi.state` 为 `pending` 时继续查询该回执。变为 `completed` 后读取 `scpi.reply`。仪器查询返回原始响应，写命令返回驱动发送结果。实际输出需要用仪器回读确认。
+- 长回复按字符分页。将下一次的 `offset` 设为已读字符数，直到累计读满 `scpi.reply_length`。通信失败时，`scpi.state` 为 `error`，原因见 `scpi.error`。写入超时后先核对仪器状态。
 
 | 工具 | 用法 |
 | --- | --- |
 | `discover_devices`、`set_connection` | 按 kind 搜索资源，按唯一设备名或 ID 连接、断开。通过 `list_devices` 检查结果 |
 | `open_control_panel`、`inspect_panel` | 打开或关闭 device、linkage 窗口。查看 device、linkage、center 或 updates 的当前状态。可指定 search、offset、limit |
 | `use_panel_control` | 使用本次发现的 ref 点击按钮、设置字段、选择行或编辑单元格。切页后重新读取控件 |
-| `read_panel_data`、`read_analog_samples` | 分页读取点表、诊断日志、NI 或 Newport 联动采集的多通道电压 |
-| `read_motion_state`、`send_scpi` | 查询空闲 Newport 的位置、速度和状态码。通过已连接的 DG、SSG 或通用 SCPI 控制台发送单行命令，按回执的 log_ref 读取日志 |
+| `read_panel_data`、`read_analog_samples` | 分页读取点表、选中行、诊断日志、可见波形或采集缓存中的多通道电压 |
+| `read_motion_state`、`send_scpi` | 查询空闲 Newport 的位置、速度和状态码。通过已连接的 DG、SSG 或通用 SCPI 控制台发送单行命令 |
 | `get_panel_request`、`answer_panel_dialog` | 查询执行回执，读取并回应此次操作打开的确认框 |
 | `manage_center` | probe_saved、create_virtual_lab、export_configuration、import_configuration。导入导出指定实验电脑上的完整 .json 路径，导入可显式设置 reconnect |
 
@@ -106,5 +109,9 @@ SCPI 控制台支持带参数的查询，例如 `:SOUR1:VOLT? MAX`。鼎阳诊�
 2. 用 `inspect_panel` 查找「模拟输入」按钮，把返回的 ref 交给 `use_panel_control` 并使用 `operation="click"`。再读取该页，选择通道、量程和采样率，点击「开始采集」。每个动作提供独立的 request_id。
 3. 通过 `get_panel_request` 查询动作。queued 表示已排队，dispatching 表示正在执行窗口操作，dispatched 表示窗口已接收，failed 带有错误说明。通过 `inspect_panel` 的 acquisition 或状态文字核对采集是否真的在运行。若出现确认框，先核对原文再用 dialog_ref 和 button_ref 作答。
 4. 调用 `read_analog_samples`，可指定 `first=0` 和 `limit=128`。返回通道名、各通道采样值、采样率和绝对序号。续读时传入同一个 acquisition_id 和上一页的 next_index。missed 给出请求区间中已被滚动缓冲淘汰的样本数。停止后可继续读取已保留的数据。导出 CSV 时用 value 指定完整的新文件名。
+
+要看实验员屏幕上的曲线，在 NI「模拟输入」或 Newport「联动连续采集」页通过 `inspect_panel(search="waveform")` 取得波形 ref，再用 `read_panel_data` 读取。每个通道各有一组电压值，顺序与 `channel_names` 相同。`offset=0` 是当前可见窗口最早的点，`first_sample_index` 是返回页首点的绝对序号。`seconds_per_division` 和 `volts_per_division` 表示横纵轴每格标度，后者为 null 时纵轴自动缩放。采集运行时屏幕窗口会向前滚动，连续取数可用上一步的采集 ID 和绝对序号。
+
+在点表中，`operation="select_rows"` 配合空列表可取消选择和当前单元格。删除前可从 `read_panel_data` 的 `selected_rows` 核对所读分页中的选中行，从 `current_cell` 核对当前行列。要查看设备卡片提示的离线原因或仪器身份，用 `inspect_panel` 读取 center，按设备 ID 查 `devices[].detail`。
 
 单选项可传选项文字或索引，带单位的字段传 `{"value":200,"unit":"mVpp"}`。编辑点表用 `operation="cells"`，例如 `[{"row":1,"column":0,"value":"1200000000"}]`。行列从 0 开始。使用 `read_panel_data` 检查修改，再通过面板的应用或布防按钮下发。通过设备窗口或联动窗口启动的任务，在原窗口点击停止并查看结果。遇到超时、断线或下发结果不明时，先查看回执、回读和设备占用。

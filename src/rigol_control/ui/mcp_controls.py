@@ -5,7 +5,7 @@ import math
 from enum import Enum
 from uuid import uuid4
 
-from PyQt6.QtCore import QItemSelectionModel, Qt
+from PyQt6.QtCore import QItemSelectionModel, QModelIndex, Qt
 from PyQt6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QLabel,
     QLineEdit, QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QSpinBox,
@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
 
 from ..units import to_base
 from .device_windows import CheckableComboBox, UnitValueWidget
+from .waveform import WaveformPlot
 
 
 def reference(widget):
@@ -36,7 +37,7 @@ def controls(root):
                 yield from visit(widget.currentWidget())
         elif isinstance(widget, (UnitValueWidget, QComboBox, QSpinBox, QDoubleSpinBox, QCheckBox,
                                  QRadioButton, QPushButton, QLineEdit, QTableView, QPlainTextEdit,
-                                 QTextEdit, QLabel, QProgressBar)):
+                                 QTextEdit, QLabel, QProgressBar, WaveformPlot)):
             yield widget
         else:
             for child in widget.children():
@@ -66,6 +67,19 @@ def _data(value):
     if isinstance(value, Enum):
         return value.value
     return value if isinstance(value, (str, int, float, bool)) else None
+
+
+def _current_cell(table):
+    index = table.currentIndex()
+    return {"row": index.row(), "column": index.column()} if index.isValid() else None
+
+
+def _waveform_info(plot):
+    return {"channel_names": list(plot.channel_names), "sample_rate_hz": plot.sample_rate_hz,
+            "visible_samples": plot.visible_samples, "retained_samples": plot.displayed_samples,
+            "first_visible_index": plot.first_sample_index + plot.displayed_samples - plot.visible_samples,
+            "seconds_per_division": plot.seconds_per_division, "volts_per_division": plot.volts_per_division,
+            "voltage_center_v": plot.voltage_center_v}
 
 
 def describe(widget, names):
@@ -99,7 +113,10 @@ def describe(widget, names):
     elif isinstance(widget, QTableView):
         model = widget.model()
         out.update(kind="table", rows=model.rowCount(), columns=model.columnCount(),
+                   current_cell=_current_cell(widget), selection_mode=widget.selectionMode().name,
                    headers=[model.headerData(i, Qt.Orientation.Horizontal) for i in range(model.columnCount())])
+    elif isinstance(widget, WaveformPlot):
+        out.update(kind="waveform", **_waveform_info(widget))
     elif isinstance(widget, QLineEdit):
         out.update(kind="text", value=widget.text()[:1024], read_only=widget.isReadOnly())
     elif isinstance(widget, (QPlainTextEdit, QTextEdit)):
@@ -201,10 +218,16 @@ def table_action(table, operation, values):
     model = table.model()
     if operation == "select_rows":
         rows = [_integer(row, model.rowCount()) for row in values]
+        mode = table.selectionMode()
+        if mode == QAbstractItemView.SelectionMode.NoSelection:
+            raise ValueError("此表格不支持选行")
+        if mode == QAbstractItemView.SelectionMode.SingleSelection and len(set(rows)) > 1:
+            raise ValueError("此表格只允许选中一行")
         selection = table.selectionModel()
-        if rows:
-            table.setCurrentIndex(model.index(rows[0], 0))
-        selection.clearSelection()
+        selection.clear()
+        if not rows:
+            return
+        selection.setCurrentIndex(model.index(rows[0], 0), QItemSelectionModel.SelectionFlag.NoUpdate)
         for row in rows:
             selection.select(model.index(row, 0), QItemSelectionModel.SelectionFlag.Select |
                              QItemSelectionModel.SelectionFlag.Rows)
@@ -233,10 +256,18 @@ def table_action(table, operation, values):
 
 
 def detail(widget, offset, limit):
+    if isinstance(widget, WaveformPlot):
+        data = widget.visible_dataset(offset, limit)
+        return {"kind": "waveform", **_waveform_info(widget), "offset": offset,
+                "first_sample_index": data.first_sample_index, "sample_count": data.sample_count,
+                "samples": data.samples}
     if isinstance(widget, QTableView):
         model = widget.model()
         rows = []
+        selected_rows = []
         for row in range(offset, min(offset + limit, model.rowCount())):
+            if widget.selectionModel().rowIntersectsSelection(row, QModelIndex()):
+                selected_rows.append(row)
             cells = []
             for col in range(model.columnCount()):
                 index = model.index(row, col)
@@ -248,11 +279,12 @@ def detail(widget, offset, limit):
                 cells.append(cell)
             rows.append(cells)
         return {"first_row": offset, "row_count": model.rowCount(), "rows": rows,
+                "current_cell": _current_cell(widget), "selected_rows": selected_rows,
                 "headers": [model.headerData(i, Qt.Orientation.Horizontal) for i in range(model.columnCount())]}
     if isinstance(widget, (QLineEdit, QLabel)):
         content = widget.text()
     elif isinstance(widget, (QPlainTextEdit, QTextEdit)):
         content = widget.toPlainText()
     else:
-        raise ValueError("请选择表格、文本框或状态文字")
+        raise ValueError("请选择波形、表格、文本框或状态文字")
     return {"offset": offset, "length": len(content), "text": content[offset:offset + limit]}

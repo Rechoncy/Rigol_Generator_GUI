@@ -68,7 +68,7 @@ def register_panel_tools(app, control):
     @app.tool()
     async def send_scpi(device: DeviceRef, command: Annotated[str, Field(min_length=1, max_length=8192)],
                         request_id: RequestID) -> Result:
-        """在指定 DG、SSG 或通用 SCPI 设备的控制台执行命令。需要实机控制。按回执中的 log_ref 读取结果。"""
+        """在 DG、SSG 或通用 SCPI 控制台执行一行命令。需实机控制。用 get_panel_request 按请求 ID 读取响应或错误。"""
         if not command.strip() or "\n" in command or "\r" in command:
             raise ValueError("请提供一行 SCPI 命令")
         return await asyncio.to_thread(workspace().console, Panel(scope="device", device=device), command, request_id)
@@ -106,7 +106,7 @@ def register_panel_tools(app, control):
     @app.tool(annotations=readonly)
     async def read_panel_data(target: Panel, ref: Ref, offset: Offset = 0,
                               limit: Annotated[int, Field(ge=1, le=2000)] = 100) -> Result:
-        """分段读取点表、扫描进度表和控制台结果。表格按行，文本按字符，offset 从 0 起。"""
+        """按行读取点表及其选中行，按字符读取文本，或按每通道样本数读取当前可见波形。offset 从 0 起。"""
         return await asyncio.to_thread(workspace().read_detail, target, ref, offset, limit)
 
     @app.tool(annotations=readonly)
@@ -116,9 +116,11 @@ def register_panel_tools(app, control):
         return await asyncio.to_thread(workspace().samples, device, first, limit, acquisition_id)
 
     @app.tool(annotations=readonly)
-    async def get_panel_request(request_id: RequestID) -> Result:
-        """查询面板请求是否排队、已交给窗口或失败。dispatched 仅表示已交给窗口，后台完成情况见面板。"""
-        return await asyncio.to_thread(workspace().receipt, request_id)
+    async def get_panel_request(request_id: RequestID, offset: Offset = 0,
+                                limit: Annotated[int, Field(ge=1, le=2000, strict=True)] = 2000) -> Result:
+        """查询面板请求。delivery 为 dispatched 时窗口已接收。send_scpi 另有 scpi.state、
+        reply 或 error，切页或关闭后仍可读取。长回复按字符用 offset、limit 续读。"""
+        return await asyncio.to_thread(workspace().receipt, request_id, offset, limit)
 
     @app.tool()
     async def answer_panel_dialog(target: Panel, dialog_ref: Ref, button_ref: Ref, request_id: RequestID) -> Result:

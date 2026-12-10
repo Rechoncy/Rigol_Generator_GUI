@@ -3,6 +3,7 @@ import itertools
 import os
 from pathlib import Path
 import tempfile
+from threading import Event
 import time
 import unittest
 from unittest.mock import patch
@@ -14,6 +15,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from rigol_control.app import create_application
 from rigol_control.connections import DeviceConnectionManager
+from rigol_control.drivers.ni_analog import AnalogInputBlock
 from rigol_control.drivers.newport_smc100 import VIRTUAL_SMC100_RESOURCE
 from rigol_control.drivers.scpi import scpi_message_io
 from rigol_control.drivers.siglent_ssg import VIRTUAL_SSG_RESOURCE
@@ -23,6 +25,7 @@ from rigol_control.mcp_panel_tools import Panel
 from rigol_control.mcp_scan import ScanSpec, Setting
 from rigol_control.models import DeviceKind, DeviceRecord
 from rigol_control.repository import DeviceRepository
+from rigol_control.services import ProbeResult, ProbeState
 from rigol_control.ui.main_window import DeviceCenterWindow
 from rigol_control.virtual_lab import VIRTUAL_DG_RESOURCE, VIRTUAL_DG2_RESOURCE, VIRTUAL_NI_RESOURCE
 
@@ -148,6 +151,12 @@ class WorkspaceTests(unittest.TestCase):
             self.control.set_control_mode(True)
             self.apply(t, "ai_stop")
             self.wait(lambda: window.analog_controller.is_quiescent and window.ai_save_csv.isEnabled())
+        plot = self.field(t, "ai_plot")
+        self.assertEqual(plot["kind"], "waveform")
+        self.assertGreater(plot["visible_samples"], 0)
+        trace = self.ws.read_detail(t, plot["ref"], 0, 4)
+        raw = self.ws.samples(t.device, trace["first_sample_index"], trace["sample_count"], result["acquisition_id"])
+        self.assertEqual(trace["samples"], raw["samples"])
         out = self.data / "result.csv"
         self.apply(t, "ai_save_csv", value=str(out))
         self.wait(lambda: out.is_file() and not window._call_tasks)
@@ -158,6 +167,60 @@ class WorkspaceTests(unittest.TestCase):
         error = self.done(self.ws.operate(t, self.field(t, "ai_save_csv")["ref"], "click",
                                          str(out), self.key(), str(out)), expected="failed")
         self.assertIn("已存在", error)
+
+    def test_waveform_window_scale_paging_gaps_and_clear(self):
+        t = self.open("newport")
+        self.apply(t, "联动连续采集")
+        window = self.home.open_windows[t.device[3:]]
+        plot = window.plot
+        plot.set_time_scale(.1)
+        plot.set_voltage_scale(.25, center_v=.5)
+        names = ("ai0", "ai1")
+        plot.append_block(AnalogInputBlock(names, 10, 30, (tuple(range(10)), tuple(range(10, 20)))))
+        self.control.set_control_mode(False)
+        info = self.field(t, "plot")
+        self.assertEqual((info["visible_samples"], info["retained_samples"], info["first_visible_index"]), (5, 10, 35))
+        self.assertEqual((info["seconds_per_division"], info["volts_per_division"], info["voltage_center_v"]), (.1, .25, .5))
+        page = self.ws.read_detail(t, info["ref"], 1, 2)
+        self.assertEqual((page["first_sample_index"], page["samples"]), (36, ((6, 7), (16, 17))))
+        plot.append_block(AnalogInputBlock(names, 10, 55, ((1., 2.), (3., 4.))))
+        page = self.ws.read_detail(t, info["ref"], 0, 5)
+        self.assertEqual((page["first_sample_index"], page["sample_count"]), (55, 2))
+        self.assertEqual(self.ws.read_detail(t, info["ref"], 10**25, 4)["sample_count"], 0)
+        plot.clear()
+        self.assertEqual(self.ws.read_detail(t, info["ref"], 0, 4)["samples"], ())
+
+    def test_clearing_selected_rows_prevents_deleting_the_previous_dg_point(self):
+        t = self.open("dg")
+        w = self.home.open_windows[t.device[3:]]
+        page = next(i for i in range(w.pages.count()) if w.pages.widget(i).isAncestorOf(w.step_table))
+        self.apply(t, w.nav_buttons[page].text())
+        rows = w.step_table.rowCount()
+        self.assertGreaterEqual(rows, 3)
+        self.apply(t, "step_table", "select_rows", [1, 2])
+        ref = self.field(t, "step_table")["ref"]
+        self.assertEqual(self.ws.read_detail(t, ref, 2, 1)["selected_rows"], [2])
+        self.assertEqual(self.field(t, "step_table")["current_cell"], {"row": 1, "column": 0})
+        self.apply(t, "step_table", "select_rows", [])
+        self.assertIsNone(self.field(t, "step_table")["current_cell"])
+        self.assertEqual(self.ws.read_detail(t, ref, 0, rows)["selected_rows"], [])
+        self.apply(t, "remove_scan_point_button")
+        self.assertEqual(w.step_table.rowCount(), rows)
+        self.apply(t, "step_table", "select_rows", [2])
+        self.apply(t, "remove_scan_point_button")
+        self.assertEqual(w.step_table.rowCount(), rows - 1)
+
+    def test_center_reports_details_on_the_correct_device_without_probing(self):
+        target = self.targets["dg2"]
+        card = self.home.cards[target.device[3:]]
+        card.set_probe_result(ProbeResult(ProbeState.OFFLINE, "模拟 USB 通信超时", "DG4162-second"))
+        self.control.set_control_mode(False)
+        with patch.object(self.home, "probe") as probe:
+            rows = {r["id"]: r for r in self.ws.inspect(Panel(scope="center"))["devices"]}
+            probe.assert_not_called()
+        self.assertEqual(rows[card.record.id]["detail"], "模拟 USB 通信超时\nDG4162-second")
+        self.assertEqual(rows[card.record.id]["name"], card.record.name)
+        self.assertNotIn("超时", rows[self.targets["dg"].device[3:]]["detail"])
 
     def test_vaunix_chirp_and_ni_hardware_counter(self):
         v = self.open("vaunix")
@@ -254,6 +317,68 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(self.control.manager.virtual_lab.generator_snapshot(VIRTUAL_DG_RESOURCE).channels[1].phase_deg, 173)
         finally:
             self.control.stop_scan(run["run_id"])
+
+    def test_scpi_receipts_follow_the_command_across_pages_and_close(self):
+        dg = self.open("dg")
+        w = self.home.open_windows[dg.device[3:]]
+        self.wait(lambda: not w._call_tasks)
+        first = self.key()
+        self.done(self.ws.console(dg, "*IDN?", first))
+        self.wait(lambda: self.ws.receipt(first)["scpi"]["state"] == "completed" and not w._call_tasks)
+        self.apply(dg, w.nav_buttons[0].text())
+        self.assertIn("RIGOL", self.ws.receipt(first)["scpi"]["reply"])
+        target = self.open("scpi")
+        generic = self.home.open_windows[target.device[3:]]
+        pending = Event()
+        second = self.key()
+        text = "1234567890" * 260
+
+        def read(_command):
+            if not pending.wait(5):
+                raise TimeoutError("test query did not finish")
+            return text
+
+        with patch.object(generic.session, "query", side_effect=read) as query:
+            try:
+                original = self.ws.console(target, "*IDN?", second)
+                self.done(original)
+                self.assertEqual(self.ws.receipt(second)["scpi"]["state"], "pending")
+                self.assertEqual(self.ws.console(target, "*IDN?", second), original)
+            finally:
+                pending.set()
+            self.wait(lambda: not generic._call_tasks)
+            query.assert_called_once_with("*IDN?")
+        self.done(self.ws.open_close(target, "close", self.key()))
+        self.control.set_control_mode(False)
+        first_page = self.ws.receipt(second)["scpi"]
+        self.assertEqual((first_page["reply_length"], len(first_page["reply"])), (2600, 2000))
+        self.assertEqual(first_page["reply"] + self.ws.receipt(second, 2000, 1000)["scpi"]["reply"], text)
+        self.assertIn("RIGOL", self.ws.receipt(first)["scpi"]["reply"])
+
+    def test_scpi_timeout_and_ssg_followup_have_separate_results(self):
+        target = self.open("scpi")
+        generic = self.home.open_windows[target.device[3:]]
+        key = self.key()
+        with patch.object(generic.session, "write", side_effect=TimeoutError("模拟响应超时")) as write:
+            original = self.ws.console(target, "*TRG", key)
+            self.done(original)
+            self.wait(lambda: self.ws.receipt(key)["scpi"]["state"] == "error")
+            self.assertIn("模拟响应超时", self.ws.receipt(key)["scpi"]["error"])
+            self.assertEqual(self.ws.console(target, "*TRG", key), original)
+            write.assert_called_once_with("*TRG")
+        ssg = self.open("ssg")
+        window = self.home.open_windows[ssg.device[3:]]
+        self.wait(lambda: window.driver.caps and not window._busy and not window._call_tasks)
+        key = self.key()
+        with patch.object(window.driver, "snapshot", side_effect=ValueError("模拟后续状态回读失败")):
+            self.done(self.ws.console(ssg, "*IDN?", key))
+            self.wait(lambda: not window._busy and not window._call_tasks)
+        self.assertIn("SIGLENT", self.ws.receipt(key)["scpi"]["reply"].upper())
+        self.assertIn("模拟后续状态回读失败", window.log.toPlainText())
+        key = self.key()
+        self.done(self.ws.console(ssg, "*IDN?;*IDN?", key))
+        self.wait(lambda: self.ws.receipt(key)["scpi"]["state"] == "error")
+        self.assertIn("复合命令", self.ws.receipt(key)["scpi"]["error"])
 
     def test_console_connection_and_configuration(self):
         dg = self.open("dg")

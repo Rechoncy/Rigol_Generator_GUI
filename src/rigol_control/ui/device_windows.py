@@ -1035,10 +1035,14 @@ class DG4000Window(BaseDeviceWindow):
         self._update_output_readback_buttons()
         self.statusBar().showMessage("DG4000 已断开", 5000)
 
-    def _require_connection(self) -> bool:
+    def _require_connection(self, on_error: Callable[[str], None] | None = None) -> bool:
         if self.driver.is_connected:
             return True
-        QMessageBox.information(self, "尚未连接", "请先在“总览”页连接 DG4000。")
+        message = "请先在“总览”页连接 DG4000。"
+        if on_error is None:
+            QMessageBox.information(self, "尚未连接", message)
+        else:
+            on_error(message)
         return False
 
     def _channel_page(self) -> QWidget:
@@ -2767,11 +2771,11 @@ class DG4000Window(BaseDeviceWindow):
         layout.addWidget(console, 1)
         return page
 
-    def _execute_scpi(self, command: str) -> None:
+    def _execute_scpi(self, command: str, *, on_success=None, on_error=None) -> None:
         command = command.strip()
         if not command:
             return
-        if not self._require_connection():
+        if not self._require_connection(on_error):
             return
         expects_reply, contains_write = scpi_message_io(command)
 
@@ -2783,6 +2787,8 @@ class DG4000Window(BaseDeviceWindow):
             return "已发送"
 
         def completed(result: Any) -> None:
+            if on_success is not None:
+                on_success(result)
             if hasattr(self, "scpi_log"):
                 self.scpi_log.appendPlainText(f"> {command}\n{result}")
             else:
@@ -2790,7 +2796,7 @@ class DG4000Window(BaseDeviceWindow):
             if contains_write:
                 self._refresh_output_states()
 
-        self.submit(operation, on_success=completed, after_write=contains_write)
+        self.submit(operation, on_success=completed, on_error=on_error, after_write=contains_write)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self.auto_readback_checkbox.setChecked(False)
@@ -4113,11 +4119,17 @@ class GenericScpiWindow(BaseDeviceWindow):
         self.driver_status.style().polish(self.driver_status)
 
     def _generic_send(self) -> None:
-        command = self.generic_input.text().strip()
+        self._execute_scpi(self.generic_input.text())
+
+    def _execute_scpi(self, command: str, *, on_success=None, on_error=None) -> None:
+        command = command.strip()
         if not command:
             return
         if not self.session.is_connected:
-            QMessageBox.information(self, "尚未连接", "请先连接 VISA 资源。")
+            if on_error is None:
+                QMessageBox.information(self, "尚未连接", "请先连接 VISA 资源。")
+            else:
+                on_error("请先连接 VISA 资源。")
             return
 
         expects_reply, _ = scpi_message_io(command)
@@ -4128,10 +4140,12 @@ class GenericScpiWindow(BaseDeviceWindow):
             self.session.write(command)
             return "已发送"
 
-        self.submit(
-            operation,
-            on_success=lambda result: self.generic_log.appendPlainText(f"> {command}\n{result}"),
-        )
+        def completed(result):
+            self.generic_log.appendPlainText(f"> {command}\n{result}")
+            if on_success is not None:
+                on_success(result)
+
+        self.submit(operation, on_success=completed, on_error=on_error)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._call_tasks:

@@ -648,10 +648,30 @@ class SiglentWindow(BaseDeviceWindow):
         self._run(self.driver.read_list, callback=success)
 
     def send_raw(self):
-        command = self.command.text()
+        self._execute_scpi(self.command.text())
+
+    def _execute_scpi(self, command, *, on_success=None, on_error=None):
         _, contains_write = scpi_message_io(command)
-        self._run(lambda: self.driver.raw(command), callback=lambda result: self.log.appendPlainText(f"> {command}\n{result}"),
-                  after_write=contains_write)
+        reply = None
+
+        def send():
+            nonlocal reply
+            reply = self.driver.raw(command)
+            return reply
+
+        def completed(result):
+            self.log.appendPlainText(f"> {command}\n{result}")
+            if on_success is not None:
+                on_success(result)
+
+        def failed(message):
+            # A subsequent status query can fail after the raw command has returned.
+            if reply is not None:
+                completed(reply)
+            elif on_error is not None:
+                on_error(message)
+
+        self._run(send, callback=completed, on_error=failed, after_write=contains_write)
 
     def connect_device(self):
         self._invalidate_output_readback("正在连接 · 请连接完成后重新回读")
@@ -752,13 +772,21 @@ class SiglentWindow(BaseDeviceWindow):
             dispatch()
 
     def _run(self, operation, callback=None, *, read_modulation=False, read_current_point=False, read_snapshot=True,
-             after_write=False):
+             after_write=False, on_error=None):
         if self._busy:
+            if on_error is not None:
+                on_error("请等待当前通信完成")
             return
+
+        def report_error(message):
+            if on_error is not None:
+                on_error(message)
+            self._error(message)
+
         try:
             self.connection_manager.acquire_devices(self.owner, [self.record.id])
         except Exception as exc:
-            self._error(str(exc))
+            report_error(str(exc))
             return
         self._busy = True
         self._update_buttons()
@@ -817,7 +845,7 @@ class SiglentWindow(BaseDeviceWindow):
                     if read_current_point:
                         self.scan_preview_auto.setChecked(False)
                         self._clear_scan_preview("当前值读取未完成，自动刷新已停止；详见状态与诊断。")
-                    self._error(validation_error)
+                    report_error(validation_error)
                 elif callback:
                     callback(result)
                 elif result:
@@ -833,7 +861,7 @@ class SiglentWindow(BaseDeviceWindow):
                 self.auto_readback.finish(self.auto_readback.capture(), "failure")
                 self.driver_status.setText("● 已连接 · 本次结果显示失败" if self.session.is_connected else "● 未连接 · 本次结果显示失败")
                 self.rf_status.setText("本次结果未能完整显示，RF / 幅度以仪器回读或面板为准。")
-                self._error(f"结果处理失败：{exc}\n{traceback.format_exc()}")
+                report_error(f"结果处理失败：{exc}\n{traceback.format_exc()}")
             finally:
                 if not self.driver.scan_may_be_active:
                     self.connection_manager.release_devices(self.owner)
@@ -849,7 +877,7 @@ class SiglentWindow(BaseDeviceWindow):
                                       ("曾启用或尝试启用扫描，点击停止扫描会尝试重连并确认停止。" if self.driver.scan_may_be_active else
                                        "本窗口没有扫描运行证据，可以关闭窗口或断开连接。"))
             self.live_status.setText("扫描：状态未知")
-            self._error(message)
+            report_error(message)
             if not self.driver.scan_may_be_active:
                 self.connection_manager.release_devices(self.owner)
             self._finished()

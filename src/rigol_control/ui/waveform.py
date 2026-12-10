@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import math
 from collections import deque
+from collections.abc import Sequence
+from itertools import islice
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QPaintEvent, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QWidget
 
-from ..drivers.ni_analog import AnalogInputBlock
+from ..drivers.ni_analog import AnalogDataset, AnalogInputBlock
 
 
 class WaveformPlot(QWidget):
@@ -62,6 +64,16 @@ class WaveformPlot(QWidget):
         )
         return min(self.displayed_samples, requested)
 
+    def visible_dataset(self, offset: int, limit: int) -> AnalogDataset:
+        """Read a slice of the time window drawn on screen, oldest sample first."""
+        visible = self.visible_samples
+        start = self.displayed_samples - visible + min(offset, visible)
+        end = min(start + limit, self.displayed_samples)
+        return AnalogDataset(
+            self.channel_names, self.sample_rate_hz, self.first_sample_index + start,
+            tuple(tuple(islice(buffer, start, end)) for buffer in self._buffers),
+        )
+
     def set_time_scale(self, seconds_per_division: float) -> None:
         value = float(seconds_per_division)
         if not math.isfinite(value) or value <= 0:
@@ -96,9 +108,9 @@ class WaveformPlot(QWidget):
         self.update()
 
     def append_block(self, block: AnalogInputBlock) -> None:
-        if block.channel_names != self.channel_names or not math.isclose(
-            block.sample_rate_hz, self.sample_rate_hz
-        ):
+        if (block.channel_names != self.channel_names
+                or not math.isclose(block.sample_rate_hz, self.sample_rate_hz)
+                or block.first_sample_index != self.first_sample_index + self.displayed_samples):
             self.channel_names = block.channel_names
             self.sample_rate_hz = block.sample_rate_hz
             self._buffers = tuple(
@@ -123,7 +135,7 @@ class WaveformPlot(QWidget):
             return
 
         visible_count = self.visible_samples
-        visible_buffers = tuple(list(buffer)[-visible_count:] for buffer in self._buffers)
+        visible_buffers = self.visible_dataset(0, visible_count).samples
         if self.volts_per_division is None:
             all_values = [value for values in visible_buffers for value in values]
             minimum = min(all_values)
@@ -214,7 +226,7 @@ class WaveformPlot(QWidget):
         self,
         painter: QPainter,
         plot: QRectF,
-        values: list[float],
+        values: Sequence[float],
         minimum: float,
         maximum: float,
         color: QColor,
